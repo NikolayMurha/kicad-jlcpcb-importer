@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import date, datetime
+from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -13,6 +14,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from .db_normalize import normalize_part
 from .db_source import SourceDatabase
 
+
+SCHEMA_VERSION = 1
 
 PART_COLUMNS = (
     "LCSC Part",
@@ -129,14 +132,16 @@ class PartsDatabaseBuilder:
             """
         )
         connection.execute("INSERT INTO parts(parts) VALUES('optimize')")
+        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        generated = datetime.now(timezone.utc).replace(tzinfo=None)
         connection.execute(
             "INSERT INTO meta VALUES (?, ?, ?, ?, ?)",
             (
                 "cache.sqlite3",
                 0,
                 part_count,
-                date.today().isoformat(),
-                datetime.now().isoformat(),
+                generated.date().isoformat(),
+                generated.isoformat(),
             ),
         )
         build_meta = {
@@ -239,6 +244,28 @@ class PartsDatabaseBuilder:
                 temp_path.unlink()
 
 
+def _publication_info(path: Path) -> dict:
+    """Keep the root download compatible with clients that ignore JSON."""
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        schema = db.execute("PRAGMA user_version").fetchone()[0]
+        metadata = dict(db.execute("SELECT key, value FROM build_meta"))
+        if (
+            schema != 1
+            or metadata.get("output_schema") != "parts-fts5-v1+attributes"
+        ):
+            raise OutputValidationError("Root downloads must remain compatible with v1")
+        updated, count, size = db.execute(
+            "SELECT last_update, partcount, size FROM meta"
+        ).fetchone()
+        return {
+            "schema_version": schema,
+            "generated_at": updated + "Z",
+            "parts_count": count,
+            "database_size": size,
+            "source": "yaqwsx/jlcparts",
+        }
+
+
 def package_database(
     output_path: Path | str,
     chunk_num_path: Path | str,
@@ -250,6 +277,9 @@ def package_database(
 
     output_path = Path(output_path)
     chunk_num_path = Path(chunk_num_path)
+    info = _publication_info(output_path)
+    info_path = chunk_num_path.with_name("database-info.json")
+    info_temp = info_path.with_suffix(".json.tmp")
     zip_path = Path(f"{output_path}.zip")
     staged_zip = Path(f"{zip_path}.tmp")
     staged_chunks: list[tuple[Path, Path]] = []
@@ -286,6 +316,8 @@ def package_database(
             if old_chunk not in keep:
                 old_chunk.unlink()
 
+        info_temp.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+        os.replace(info_temp, info_path)
         manifest_temp = Path(f"{chunk_num_path}.tmp")
         manifest_temp.write_text(str(len(staged_chunks)), encoding="utf-8")
         os.replace(manifest_temp, chunk_num_path)
@@ -297,6 +329,7 @@ def package_database(
             os.replace(staged_zip, zip_path)
         return len(staged_chunks)
     finally:
+        info_temp.unlink(missing_ok=True)
         if staged_zip.exists():
             staged_zip.unlink()
         for staged, _ in staged_chunks:

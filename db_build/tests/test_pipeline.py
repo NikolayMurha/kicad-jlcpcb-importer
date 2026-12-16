@@ -11,7 +11,13 @@ import unittest
 from zipfile import ZipFile
 
 from db_build.db_normalize import normalize_price
-from db_build.db_output import PART_COLUMNS, PartsDatabaseBuilder, package_database
+from db_build.db_output import (
+    PART_COLUMNS,
+    OutputValidationError,
+    PartsDatabaseBuilder,
+    package_database,
+)
+from src.importers.unzip_parts import install_parts_database
 from db_build.db_source import SourceDatabase
 
 
@@ -244,10 +250,31 @@ def test_packaging_writes_valid_chunks_and_manifest_last(tmp_path: Path) -> None
         deep_validation=True,
     )
     assert int(manifest.read_text(encoding="utf-8")) == chunks
+    info = json.loads((tmp_path / "database-info.json").read_text(encoding="utf-8"))
+    assert info["schema_version"] == 1
+    assert "min_plugin_version" not in info
+    assert info["database_size"] == output.stat().st_size
+    assert info["parts_count"] == 2
     zip_path = Path(f"{output}.zip")
     with ZipFile(zip_path) as archive:
         assert archive.testzip() is None
         assert archive.namelist() == [output.name]
+
+    output.unlink()
+    installed = install_parts_database(tmp_path)
+    PartsDatabaseBuilder.validate(installed, 2, deep=True)
+    with closing(sqlite3.connect(installed)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == info["schema_version"]
+        assert db.execute("SELECT last_update FROM meta").fetchone()[0] + "Z" == info["generated_at"]
+        metadata = dict(db.execute("SELECT key, value FROM build_meta"))
+        assert "min_plugin_version" not in metadata
+        # Projection used by the 2025.10.08 plugin.
+        row = db.execute(
+            'SELECT "LCSC Part", "MFR.Part", "Package", "Solder Joint", "Library Type", '
+            '"Stock", "Manufacturer", "Description", "Price", "First Category", "Attributes" '
+            'FROM parts WHERE parts MATCH ?', ("C1002",)
+        ).fetchone()
+        assert row[0] == "C1002" and json.loads(row[10])["Circuits"] == "1"
 
 
 class PipelineTests(unittest.TestCase):
@@ -271,6 +298,28 @@ class PipelineTests(unittest.TestCase):
 
     def test_invalid_source_atomicity(self) -> None:
         self.run_in_temp(test_conversion_failure_does_not_replace_existing_output)
+
+    def test_legacy_channel_refuses_incompatible_publication(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.sqlite3"
+            output = root / "parts-fts5.db"
+            manifest = root / "chunk_num_fts5.txt"
+            manifest.write_text("42", encoding="utf-8")
+            create_v2(source)
+            PartsDatabaseBuilder(source, output).build()
+            for change in (
+                "PRAGMA user_version = 2",
+                "UPDATE build_meta SET value='parts-fts5-v2' WHERE key='output_schema'",
+            ):
+                with closing(sqlite3.connect(output)) as db:
+                    db.execute("PRAGMA user_version = 1")
+                    db.execute(change)
+                    db.commit()
+                with self.assertRaises(OutputValidationError):
+                    package_database(output, manifest)
+                self.assertEqual(manifest.read_text(encoding="utf-8"), "42")
+                self.assertFalse((root / "database-info.json").exists())
 
     def test_packaging(self) -> None:
         self.run_in_temp(test_packaging_writes_valid_chunks_and_manifest_last)

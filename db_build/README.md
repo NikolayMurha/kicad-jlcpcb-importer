@@ -1,0 +1,41 @@
+# Catalog compatibility
+
+Each build has a UTC revision (`generated_at`, stored as `meta.last_update`
+without the trailing Z). A new revision can use the same schema.
+
+The root download is reserved for schema 1. Clients as old as 2025.10.08
+read the numeric `chunk_num_fts5.txt` and `parts-fts5.db.zip.NNN` directly.
+Keep the column names, category order, FTS5 search and value formats stable.
+
+The builder copies SQLite `PRAGMA user_version` into the `schema_version`
+field of `database-info.json`. Readers should list supported schema numbers
+independently of the builder. Plugin release dates
+are independent of the catalog format. Increment the schema number when a
+change would break existing readers.
+
+A schema-aware reader checks the manifest before downloading and validates the SQLite
+file before replacement and at startup. Unversioned databases are treated
+as schema 1 after legacy format and column checks.
+
+For a breaking change, keep publishing v1 at the root and add a separate
+versioned download directory in the same Pages deployment. Release a reader
+for that directory before advertising the new schema in the root JSON.
+Keep the root packaging guard in place. Older clients ignore the JSON.
+
+## Rolling cache
+
+The daily workflow reads the newest uploaded snapshot in the
+`catalog-cache` prerelease. Bootstrap once with `merged-cache.zip` containing
+one source-db-v2 file named `cache.sqlite3`. A missing or invalid seed stops
+publication. The build verifies the GitHub SHA-256 digest before extraction.
+
+Run `python3 -m db_build.catalog_cache current.sqlite3 previous.zip next.zip`
+on a disposable copy of the upstream cache. This replaces that copy with the
+merged database and writes its compressed successor. Current rows win by
+LCSC ID. Missing parts retain their specifications with zero stock and empty
+prices. Use `--include-not-present --deep-validate` when converting.
+
+After Pages deploys, upload a unique snapshot and verify it before pruning
+older snapshots. Keep the two most recent complete assets. For rollback,
+download and verify the older asset before removing the faulty newest asset
+while no builds are active. The next run reads the remaining good snapshot.

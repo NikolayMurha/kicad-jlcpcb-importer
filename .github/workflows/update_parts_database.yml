@@ -5,13 +5,16 @@ on:
     - cron: "0 5 * * *"
   workflow_dispatch:  # allow for manually trigger workflow
 concurrency:
-  group: parts-database-${{ github.ref }}
+  group: parts-database
   cancel-in-progress: false
 jobs:
   build_and_update:
     name: "Update component database and frontend"
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
+      previous_id: ${{ steps.cache.outputs.previous_id }}
       metadata: ${{ steps.build.outputs.metadata }}
     steps:
       - name: Install dependencies
@@ -41,52 +44,46 @@ jobs:
       - name: Install python dependencies
         run: |
           pip install humanize click
-      - name: Update database
+      - name: Download verified rolling cache
+        id: cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous=$(python3 -m db_build.release_cache previous.zip)
+          [[ "$previous" =~ ^[0-9]+$ ]]
+          echo "previous_id=$previous" >> "$GITHUB_OUTPUT"
+      - name: Merge, convert and validate
         id: build
         env:
           TZ: UTC
+          PYTHONUNBUFFERED: "1"
         run: |
-          set -x
-
-          # Print the current disk usage, might help with future "no disk space left" issues
-          echo "============================================================================================================================="
-          df -h
-          echo "============================================================================================================================="
-
-          cd db_build
-
-          # fetch the cached database
-          python3 jlcparts_db_convert.py --fetch-parts-db --skip-generate
-
-          ls -lah db_working/
-
-          # Print the current disk usage, might help with future "no disk space left" issues
-          echo "============================================================================================================================="
-          df -h
-          echo "============================================================================================================================="
-
-          # creates the converted database in 80M split-zip files in folder db_working
-          python3 jlcparts_db_convert.py --skip-cleanup
-          sqlite3 -readonly -json db_working/parts-fts5.db "
-            SELECT last_update || 'Z' AS generated_at, partcount AS parts_count,
-                   size AS database_size, 'yaqwsx/jlcparts' AS source FROM meta
-          " | jq -e '.[0]' > db_working/database-info.json
-          echo "metadata=$(jq -c . db_working/database-info.json)" >> "$GITHUB_OUTPUT"
-          rm db_working/cache.sqlite3 db_working/parts-fts5.db db_working/parts-fts5.db.zip
-          # some info output for sanity check
-          ls -lah db_working
-          du -cslh db_working
-
-          # Print the current disk usage, might help with future "no disk space left" issues
-          echo "============================================================================================================================="
-          df -h
-          echo "============================================================================================================================="
-
+          set -euo pipefail
+          python3 -m unittest discover -s db_build/tests
+          python3 db_build/jlcparts_db_convert.py --fetch-parts-db --skip-generate
+          work=db_build/db_working
+          python3 -m db_build.catalog_cache "$work/cache.sqlite3" previous.zip next.zip
+          python3 db_build/jlcparts_db_convert.py --include-not-present --deep-validate --skip-cleanup
+          count=$(sqlite3 -readonly "$work/cache.sqlite3" "SELECT count(*) FROM jlc_components")
+          jq -e --argjson count "$count" '.schema_version == 1 and .parts_count == $count' "$work/database-info.json"
+          sqlite3 -readonly "$work/parts-fts5.db" "SELECT [LCSC Part], [MFR.Part], Stock FROM parts WHERE parts MATCH 'C5942077' AND [LCSC Part]='C5942077'" | grep '^C5942077|'
+          echo "metadata=$(jq -c . "$work/database-info.json")" >> "$GITHUB_OUTPUT"
+          mkdir pages
+          mv "$work"/parts-fts5.db.zip.[0-9]* "$work"/chunk_num_fts5.txt "$work"/database-info.json pages/
+      - name: Stage verified cache for deployment
+        uses: actions/upload-artifact@v4
+        with:
+          name: next-cache
+          path: next.zip
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
       - name: Upload pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages
-          path: db_build/db_working
+          path: pages
   deploy:
     name: "Deploy"
     runs-on: ubuntu-latest
@@ -106,6 +103,18 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: next-cache
+      - name: Rotate verified release assets after successful Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_ID: ${{ needs.build_and_update.outputs.previous_id }}
+        run: |
+          set -euo pipefail
+          asset="merged-cache-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.zip"
+          mv next.zip "$asset"
+          python3 -m db_build.release_cache "$asset" --publish-after "$PREVIOUS_ID"
       - name: Record published database metadata
         env:
           METADATA: ${{ needs.build_and_update.outputs.metadata }}
@@ -127,8 +136,9 @@ jobs:
             git commit -m "Update database metadata for $generated"
             git push origin HEAD:refs/heads/database
           fi
-      # delete-artifact
-      - name: Clean
+      - name: Clean temporary deployment artifacts
         uses: geekyeggo/delete-artifact@v4
         with:
-          name: github-pages
+          name: |
+            github-pages
+            next-cache
