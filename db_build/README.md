@@ -17,10 +17,22 @@ A schema-aware reader checks the manifest before downloading and validates the S
 file before replacement and at startup. Unversioned databases are treated
 as schema 1 after legacy format and column checks.
 
-For a breaking change, keep publishing v1 at the root and add a separate
-versioned download directory in the same Pages deployment. Release a reader
-for that directory before advertising the new schema in the root JSON.
-Keep the root packaging guard in place. Older clients ignore the JSON.
+## Two download channels
+
+Generate the legacy Pages chunks before merging, using the fresh upstream
+cache and `--legacy-pages --deep-validate`. This keeps standard ZIP DEFLATE,
+uses compression level 9, and excludes archive-only records and enrichment.
+The complete site must fit 1,000,000,000 bytes with 1 MB reserved for tar
+overhead. An oversized build stops before publication.
+
+The merged database goes to the `parts-database` prerelease as
+`parts-fts5-v1.db.zip`. Verify the candidate on GitHub before moving the
+current asset to `parts-fts5-v1.previous.db.zip`. Publish the same
+`database-info.json` on Pages and in the release. It describes the full ZIP
+and includes the Pages catalog statistics under `legacy`. Older clients read
+only the original chunk URLs. New clients verify the schema, length and SHA-256
+before installing the release. A failed download leaves the installed file
+intact. A partial ZIP can resume only for the same digest.
 
 ## Rolling cache
 

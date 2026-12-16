@@ -17,7 +17,7 @@ on:  # yamllint disable-line rule:truthy
 
 jobs:
   create_archive:
-    if: github.event_name != 'release' || github.event.release.tag_name != 'catalog-cache'
+    if: github.event_name != 'release' || (github.event.release.tag_name != 'catalog-cache' && github.event.release.tag_name != 'parts-database')
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ github.event.release.tag_name || inputs.version }}

@@ -285,6 +285,7 @@ def package_database(
     chunk_size: int = 80_000_000,
     cleanup: bool = True,
     deep_validation: bool = False,
+    compression_level: int = 6,
 ) -> int:
     """Create validated split ZIP chunks and publish the manifest last."""
 
@@ -298,7 +299,7 @@ def package_database(
     staged_chunks: list[tuple[Path, Path]] = []
     try:
         with stage("Compress plugin database", output=staged_zip):
-            with ZipFile(staged_zip, "w", ZIP_DEFLATED) as archive:
+            with ZipFile(staged_zip, "w", ZIP_DEFLATED, compresslevel=compression_level) as archive:
                 archive.write(output_path, arcname=output_path.name)
         with stage("Verify plugin ZIP contents and CRC"):
             with ZipFile(staged_zip, "r") as archive:

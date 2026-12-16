@@ -16,6 +16,8 @@ except ImportError:
     requests = None
 import wx  # pylint: disable=import-error
 
+from .catalog_download import download_full_catalog
+from .database_compat import IncompatibleDatabase, check_download, validate_database
 from .events import (
     DownloadCompletedEvent,
     DownloadProgressEvent,
@@ -53,6 +55,7 @@ class LibraryState(Enum):
     INITIALIZED = 0
     UPDATE_NEEDED = 1
     DOWNLOAD_RUNNING = 2
+    UNAVAILABLE = 3
 
 
 class Library:
@@ -95,15 +98,25 @@ class Library:
         else:
             self.logger.info("Data directory '%s' exists, not creating", self.datadir)
 
+    def _refresh_parts_state(self):
+        try:
+            available = os.path.isfile(self.partsdb_file) and os.path.getsize(self.partsdb_file) > 0
+        except OSError:
+            available = False
+        self.database_error = None
+        self.category_map.clear()
+        if available:
+            try:
+                validate_database(Path(self.partsdb_file))
+            except (ValueError, sqlite3.Error, OSError) as exc:
+                self.database_error = str(exc)
+                self.state = LibraryState.UNAVAILABLE
+                return
+        self.state = LibraryState.INITIALIZED if available else LibraryState.UPDATE_NEEDED
+
     def check_library(self):
         """Check if the database files exists, if not trigger update / create database."""
-        if (
-            not os.path.isfile(self.partsdb_file)
-            or os.path.getsize(self.partsdb_file) == 0
-        ):
-            self.state = LibraryState.UPDATE_NEEDED
-        else:
-            self.state = LibraryState.INITIALIZED
+        self._refresh_parts_state()
         if (
             not os.path.isfile(self.correctionsdb_file)
             or os.path.getsize(self.correctionsdb_file) == 0
@@ -194,6 +207,8 @@ class Library:
 
     def search(self, parameters):
         """Search the database for parts that meet the given parameters."""
+        if self.state != LibraryState.INITIALIZED:
+            return []
         query, values = build_parts_search_query(
             parameters, self.order_by, self.order_dir
         )
@@ -213,7 +228,7 @@ class Library:
         Uses a plain IN query (no FTS5) so all IDs are matched exactly and
         multiple codes can be searched in one call.
         """
-        if not ids:
+        if self.state != LibraryState.INITIALIZED or not ids:
             return []
         s = ",".join(f'"{c}"' for c in SEARCH_COLUMNS)
         placeholders = ",".join("?" for _ in ids)
@@ -386,6 +401,8 @@ class Library:
 
     def get_part_details(self, number: str) -> dict:
         """Get the part details for a LCSC number using optimized FTS5 querying."""
+        if self.state != LibraryState.INITIALIZED:
+            return {}
         with contextlib.closing(sqlite3.connect(self.partsdb_file)) as con:
             con.row_factory = dict_factory
             cur = con.cursor()
@@ -405,6 +422,18 @@ class Library:
 
     def download(self):
         """Actual worker thread that downloads and imports the parts data."""
+        try:
+            self._download_parts()
+        except IncompatibleDatabase as exc:
+            wx.PostEvent(
+                self.parent,
+                MessageEvent(title="Plugin update required", text=str(exc), style="warning"),
+            )
+        finally:
+            self._refresh_parts_state()
+            wx.PostEvent(self.parent, DownloadCompletedEvent())
+
+    def _download_parts(self):
         request = _require_requests()
         start = time.time()
         wx.PostEvent(self.parent, DownloadStartedEvent())
@@ -415,6 +444,32 @@ class Library:
         progress_file = os.path.join(self.datadir, "progress.txt")
         chunk_file_stub = "parts-fts5.db.zip."
         completed_chunks = set()
+
+        try:
+            info = check_download(request, url_stub)
+            if info is not None:
+                archive = download_full_catalog(
+                    request, Path(self.datadir), info,
+                    lambda value: wx.PostEvent(self.parent, DownloadProgressEvent(value=value)),
+                )
+                unzip_parts(
+                    self.parent, self.datadir, archive=archive,
+                    database_size=info["database_size"],
+                )
+                self._download_success(start)
+                return
+        except IncompatibleDatabase:
+            raise
+        except Exception as exc:
+            wx.PostEvent(
+                self.parent,
+                MessageEvent(
+                    title="Download Error",
+                    text=f"Could not update the parts database. {exc}",
+                    style="error",
+                ),
+            )
+            return
 
         # Check if there is a progress file
         if os.path.exists(progress_file):
@@ -438,7 +493,6 @@ class Library:
                         style="error",
                     ),
                 )
-                self.state = LibraryState.INITIALIZED
                 return
 
             total_chunks = int(r.text)
@@ -451,7 +505,6 @@ class Library:
                     style="error",
                 ),
             )
-            self.state = LibraryState.INITIALIZED
             return
 
         # Re-download incomplete or missing chunks
@@ -513,7 +566,6 @@ class Library:
                                 style="error",
                             ),
                         )
-                        self.state = LibraryState.INITIALIZED
                         return
 
                     size = int(r.headers.get("Content-Length", 0))
@@ -542,7 +594,6 @@ class Library:
                         style="error",
                     ),
                 )
-                self.state = LibraryState.INITIALIZED
                 return
 
         # Delete progress file to indicate the download is complete
@@ -553,6 +604,8 @@ class Library:
         self.logger.debug("Combining and extracting zip part files...")
         try:
             unzip_parts(self.parent, self.datadir)
+        except IncompatibleDatabase:
+            raise
         except Exception as e:
             wx.PostEvent(
                 self.parent,
@@ -562,7 +615,6 @@ class Library:
                     style="error",
                 ),
             )
-            self.state = LibraryState.INITIALIZED
             return
 
         # Check if the database file was successfully extracted
@@ -575,10 +627,11 @@ class Library:
                     style="error",
                 ),
             )
-            self.state = LibraryState.INITIALIZED
             return
 
-        wx.PostEvent(self.parent, DownloadCompletedEvent())
+        self._download_success(start)
+
+    def _download_success(self, start):
         end = time.time()
         wx.PostEvent(
             self.parent,
@@ -588,7 +641,6 @@ class Library:
                 style="info",
             ),
         )
-        self.state = LibraryState.INITIALIZED
 
     def create_tables(self, headers):
         """Create all tables."""
@@ -606,6 +658,8 @@ class Library:
         gives a noticeable speed improvement over repeatedly reading the
         information from the on-disk database.
         """
+        if self.state != LibraryState.INITIALIZED:
+            return ["All"]
         if not self.category_map:
             self.category_map.setdefault("", [])
 
@@ -661,6 +715,8 @@ class Library:
 
     def migrate_corrections_from_parts(self):
         """Migrate existing rotations from parts db to correction db."""
+        if self.state != LibraryState.INITIALIZED:
+            return
         with (
             contextlib.closing(sqlite3.connect(self.partsdb_file)) as pdb,
             contextlib.closing(sqlite3.connect(self.correctionsdb_file)) as rdb,
@@ -695,6 +751,8 @@ class Library:
 
     def migrate_mappings(self):
         """Migrate existing mappings from parts db to mappings db."""
+        if self.state != LibraryState.INITIALIZED:
+            return
         with (
             contextlib.closing(sqlite3.connect(self.partsdb_file)) as pdb,
             contextlib.closing(sqlite3.connect(self.mappingsdb_file)) as mdb,
@@ -724,13 +782,13 @@ class Library:
 
     def get_parts_db_info(self) -> Optional[PartsDatabaseInfo]:
         """Retrieve the database information."""
-        with contextlib.closing(sqlite3.connect(self.partsdb_file)) as con, con as cur:
-            try:
-                meta = cur.execute(
+        if self.state != LibraryState.INITIALIZED:
+            return None
+        try:
+            with contextlib.closing(sqlite3.connect(self.partsdb_file, timeout=0)) as con:
+                meta = con.execute(
                     "SELECT last_update, size, partcount FROM meta"
                 ).fetchone()
-                if meta:
-                    return PartsDatabaseInfo(meta[0], meta[1], meta[2])
-                return None
-            except sqlite3.OperationalError:
-                return None
+                return PartsDatabaseInfo(*meta) if meta else None
+        except sqlite3.Error:
+            return None

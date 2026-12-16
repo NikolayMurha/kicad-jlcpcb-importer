@@ -314,11 +314,15 @@ class AssignLCSCMainDialog(PartSelectorDialog):
         # Wire events and actions
         self.update_db_btn.Bind(wx.EVT_BUTTON, lambda _evt: self.update_library())
         # Handle messages and progress locally
+        if self.library.database_error:
+            wx.CallAfter(
+                wx.MessageBox, self.library.database_error,
+                "Cannot open parts database", wx.OK | wx.ICON_WARNING,
+            )
         self.Bind(EVT_LOGBOX_APPEND_EVENT, self._append_log)
         self.Bind(EVT_MESSAGE_EVENT, self._show_message)
         self.Bind(EVT_DOWNLOAD_STARTED_EVENT, self._on_progress_reset)
         self.Bind(EVT_DOWNLOAD_PROGRESS_EVENT, self._on_progress_update)
-        self.Bind(EVT_DOWNLOAD_COMPLETED_EVENT, self._on_progress_reset)
         self.Bind(EVT_DOWNLOAD_COMPLETED_EVENT, self._on_db_download_completed)
         self.Bind(EVT_UNZIP_COMBINING_STARTED_EVENT, self._on_progress_reset)
         self.Bind(EVT_UNZIP_COMBINING_PROGRESS_EVENT, self._on_progress_update)
@@ -2115,19 +2119,9 @@ class AssignLCSCMainDialog(PartSelectorDialog):
                 pass
 
     def _on_db_download_completed(self, *_):
-        """Enable search and refresh categories when DB is ready."""
-        try:
-            if getattr(self.library, "state", None) == LibraryState.INITIALIZED:
-                try:
-                    self.refresh_categories()
-                except Exception:
-                    pass
-                try:
-                    self.set_db_ready(True)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+        self._on_progress_reset()
+        self.update_db_btn.Enable(True)
+        self.set_db_ready(self.library.state == LibraryState.INITIALIZED)
 
     # Logging setup similar to legacy mainwindow to capture logs in UI
     def _init_logger(self):

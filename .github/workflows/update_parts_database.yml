@@ -61,6 +61,16 @@ jobs:
         run: CATALOG_PROGRESS=0 python3 -m unittest discover -s db_build/tests
       - name: Download and extract the upstream jlcparts catalog
         run: python3 db_build/jlcparts_db_convert.py --fetch-parts-db --skip-generate
+      - name: Build legacy Pages files from current upstream parts only
+        run: |
+          set -euo pipefail
+          work=db_build/db_working
+          python3 db_build/jlcparts_db_convert.py --legacy-pages --deep-validate
+          count=$(sqlite3 -readonly "$work/cache.sqlite3" "SELECT count(*) FROM jlc_components WHERE present=1")
+          jq -e --argjson count "$count" '.schema_version == 1 and .parts_count == $count' "$work/database-info.json"
+          mkdir pages
+          mv "$work"/parts-fts5.db.zip.[0-9]* "$work"/chunk_num_fts5.txt "$work"/database-info.json pages/
+          python3 -c 'from pathlib import Path; from db_build.database_release import check_pages; check_pages(Path("pages"))'
       - name: Merge missing parts and verify the next cache
         run: python3 -m db_build.catalog_cache db_build/db_working/cache.sqlite3 previous.zip next.zip
       - name: Build FTS5 index, validate and compress the plugin database
@@ -73,9 +83,16 @@ jobs:
           count=$(sqlite3 -readonly "$work/cache.sqlite3" "SELECT count(*) FROM jlc_components")
           jq -e --argjson count "$count" '.schema_version == 1 and .parts_count == $count' "$work/database-info.json"
           sqlite3 -readonly "$work/parts-fts5.db" "SELECT [LCSC Part], [MFR.Part], Stock FROM parts WHERE parts MATCH 'C5942077' AND [LCSC Part]='C5942077'" | grep '^C5942077|'
-          echo "metadata=$(jq -c . "$work/database-info.json")" >> "$GITHUB_OUTPUT"
-          mkdir pages
-          mv "$work"/parts-fts5.db.zip.[0-9]* "$work"/chunk_num_fts5.txt "$work"/database-info.json pages/
+          python3 -m db_build.database_release prepare
+          echo "metadata=$(jq -c . full/database-info.json)" >> "$GITHUB_OUTPUT"
+      - name: Stage full catalog for Releases
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-database
+          path: full
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
       - name: Stage verified cache for deployment
         uses: actions/upload-artifact@v4
         with:
@@ -104,10 +121,18 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     if: github.ref == 'refs/heads/main'
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-database
+          path: full
+      - name: Publish the full database before advertising it on Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m db_build.database_release publish
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: next-cache
@@ -146,4 +171,5 @@ jobs:
         with:
           name: |
             github-pages
+            full-database
             next-cache

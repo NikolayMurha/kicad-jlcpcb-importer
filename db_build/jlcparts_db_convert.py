@@ -159,6 +159,11 @@ def fetch_source_database(destination: Path) -> None:
     help="Include source-db-v2 rows not present in the current JLC catalog.",
 )
 @click.option(
+    "--legacy-pages",
+    is_flag=True,
+    help="Use maximum standard DEFLATE compression for the active-only Pages catalog.",
+)
+@click.option(
     "--deep-validate",
     is_flag=True,
     default=False,
@@ -169,10 +174,13 @@ def main(
     fetch_parts_db: bool,
     skip_generate: bool,
     include_not_present: bool,
+    legacy_pages: bool,
     deep_validate: bool,
 ) -> None:
     """Fetch and/or generate the distributable FTS5 database."""
 
+    if legacy_pages and include_not_present:
+        raise click.UsageError("Legacy Pages must exclude archived parts")
     working_directory = Path(__file__).resolve().parent / "db_working"
     working_directory.mkdir(parents=True, exist_ok=True)
     source_path = working_directory / "cache.sqlite3"
@@ -200,6 +208,7 @@ def main(
             output_path,
             working_directory / "chunk_num_fts5.txt",
             cleanup=not skip_cleanup,
+            compression_level=9 if legacy_pages else 6,
             deep_validation=deep_validate,
         )
     except (OutputValidationError, SourceSchemaError, ValueError) as exc:

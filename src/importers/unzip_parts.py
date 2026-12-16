@@ -3,16 +3,16 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 import logging
 import os
 from pathlib import Path
 import re
-import sqlite3
 import tempfile
 import time
 from typing import Callable, Optional
 from zipfile import BadZipFile, ZipFile
+
+from ..core.database_compat import validate_database
 
 
 ProgressCallback = Optional[Callable[[float], None]]
@@ -64,29 +64,6 @@ def _database_chunks(path: Path) -> list[Path]:
     return chunks
 
 
-def _validate_extracted_database(path: Path) -> None:
-    """Check the minimum runtime contract before publishing the database."""
-
-    uri = f"{path.resolve().as_uri()}?mode=ro"
-    try:
-        with closing(sqlite3.connect(uri, uri=True)) as connection:
-            tables = {
-                row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
-                )
-            }
-            missing = {"parts", "meta", "categories"} - tables
-            if missing:
-                raise ValueError(
-                    "Extracted parts database is missing: " + ", ".join(sorted(missing))
-                )
-            if connection.execute("SELECT count(*) FROM meta").fetchone()[0] != 1:
-                raise ValueError("Extracted parts database has invalid metadata")
-    except sqlite3.DatabaseError as exc:
-        raise ValueError(f"Extracted parts database is invalid: {exc}") from exc
-
-
 def install_parts_database(
     path: str | Path,
     combine_progress: ProgressCallback = None,
@@ -101,13 +78,6 @@ def install_parts_database(
     )
     os.close(archive_fd)
     archive_path = Path(archive_name)
-    database_fd, database_name = tempfile.mkstemp(
-        prefix=f".{_DATABASE_NAME}.", suffix=".tmp", dir=directory
-    )
-    os.close(database_fd)
-    database_temp = Path(database_name)
-    final_database = directory / _DATABASE_NAME
-
     try:
         with archive_path.open("wb") as archive:
             for index, chunk in enumerate(chunks, 1):
@@ -117,6 +87,27 @@ def install_parts_database(
                 if combine_progress:
                     combine_progress(index * 100.0 / len(chunks))
 
+        result = install_archive(archive_path, directory, extract_progress)
+        for chunk in chunks:
+            _safe_unlink(chunk)
+        return result
+    finally:
+        _safe_unlink(archive_path)
+
+
+def install_archive(
+    archive_path: Path, directory: Path, extract_progress: ProgressCallback = None,
+    *, database_size: Optional[int] = None,
+) -> Path:
+    """Validate a complete ZIP on disk without copying a release into chunks."""
+    database_fd, database_name = tempfile.mkstemp(
+        prefix=f".{_DATABASE_NAME}.", suffix=".tmp", dir=directory
+    )
+    os.close(database_fd)
+    database_temp = Path(database_name)
+    final_database = directory / _DATABASE_NAME
+
+    try:
         try:
             with ZipFile(archive_path, "r") as archive:
                 files = [item for item in archive.infolist() if not item.is_dir()]
@@ -124,6 +115,8 @@ def install_parts_database(
                     names = [item.filename for item in files]
                     raise ValueError(f"Unexpected database archive contents: {names}")
                 file_info = files[0]
+                if database_size is not None and file_info.file_size != database_size:
+                    raise ValueError("Database size differs from the release metadata")
                 if file_info.file_size <= 0:
                     raise ValueError("Database archive contains an empty payload")
                 with archive.open(file_info) as source, database_temp.open("wb") as target:
@@ -134,17 +127,14 @@ def install_parts_database(
         except BadZipFile as exc:
             raise ValueError(f"Invalid database ZIP archive: {exc}") from exc
 
-        _validate_extracted_database(database_temp)
+        validate_database(database_temp)
         _replace_database(database_temp, final_database)
-        for chunk in chunks:
-            _safe_unlink(chunk)
         return final_database
     finally:
-        _safe_unlink(archive_path)
         _safe_unlink(database_temp)
 
 
-def unzip_parts(parent, path):
+def unzip_parts(parent, path, *, archive=None, database_size=None):
     """wx event adapter around :func:`install_parts_database`."""
 
     import wx  # pylint: disable=import-error,import-outside-toplevel
@@ -172,6 +162,10 @@ def unzip_parts(parent, path):
             wx.PostEvent(parent, UnzipExtractingStartedEvent())
         wx.PostEvent(parent, UnzipExtractingProgressEvent(value=value))
 
-    result = install_parts_database(path, _combine, _extract)
+    if archive is None:
+        result = install_parts_database(path, _combine, _extract)
+    else:
+        result = install_archive(archive, Path(path), _extract, database_size=database_size)
+        _safe_unlink(archive)
     wx.PostEvent(parent, UnzipExtractingCompletedEvent())
     return result
