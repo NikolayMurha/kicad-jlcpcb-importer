@@ -7,6 +7,10 @@ on:
 concurrency:
   group: parts-database
   cancel-in-progress: false
+env:
+  TZ: UTC
+  PYTHONUNBUFFERED: "1"
+  CATALOG_PROGRESS: "1"
 jobs:
   build_and_update:
     name: "Update component database and frontend"
@@ -53,18 +57,19 @@ jobs:
           previous=$(python3 -m db_build.release_cache previous.zip)
           [[ "$previous" =~ ^[0-9]+$ ]]
           echo "previous_id=$previous" >> "$GITHUB_OUTPUT"
-      - name: Merge, convert and validate
+      - name: Test the database builder
+        run: CATALOG_PROGRESS=0 python3 -m unittest discover -s db_build/tests
+      - name: Download and extract the upstream jlcparts catalog
+        run: python3 db_build/jlcparts_db_convert.py --fetch-parts-db --skip-generate
+      - name: Merge missing parts and verify the next cache
+        run: python3 -m db_build.catalog_cache db_build/db_working/cache.sqlite3 previous.zip next.zip
+      - name: Build FTS5 index, validate and compress the plugin database
+        run: python3 db_build/jlcparts_db_convert.py --include-not-present --deep-validate --skip-cleanup
+      - name: Verify schema, part count and C5942077 before publication
         id: build
-        env:
-          TZ: UTC
-          PYTHONUNBUFFERED: "1"
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s db_build/tests
-          python3 db_build/jlcparts_db_convert.py --fetch-parts-db --skip-generate
           work=db_build/db_working
-          python3 -m db_build.catalog_cache "$work/cache.sqlite3" previous.zip next.zip
-          python3 db_build/jlcparts_db_convert.py --include-not-present --deep-validate --skip-cleanup
           count=$(sqlite3 -readonly "$work/cache.sqlite3" "SELECT count(*) FROM jlc_components")
           jq -e --argjson count "$count" '.schema_version == 1 and .parts_count == $count' "$work/database-info.json"
           sqlite3 -readonly "$work/parts-fts5.db" "SELECT [LCSC Part], [MFR.Part], Stock FROM parts WHERE parts MATCH 'C5942077' AND [LCSC Part]='C5942077'" | grep '^C5942077|'

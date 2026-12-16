@@ -39,3 +39,11 @@ After Pages deploys, upload a unique snapshot and verify it before pruning
 older snapshots. Keep the two most recent complete assets. For rollback,
 download and verify the older asset before removing the faulty newest asset
 while no builds are active. The next run reads the remaining good snapshot.
+
+## Live progress
+
+Actions enables `CATALOG_PROGRESS=1`. Set the same variable locally to see
+stage durations, updates every 30 seconds during long operations, output
+sizes during compression and conversion progress every 100,000 parts.
+Progress goes to stderr so the release download command still returns
+only the asset ID on stdout.

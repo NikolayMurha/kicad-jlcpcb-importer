@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from .db_normalize import normalize_part
 from .db_source import SourceDatabase
+from .progress import report, stage
 
 
 SCHEMA_VERSION = 1
@@ -96,6 +97,7 @@ class PartsDatabaseBuilder:
     def _populate(self, connection: sqlite3.Connection) -> int:
         expected = self.source.count_parts()
         count = 0
+        next_report = 100_000
         batch = []
         source_parts = self.source.iter_parts()
         try:
@@ -108,6 +110,9 @@ class PartsDatabaseBuilder:
                     )
                     count += len(batch)
                     batch.clear()
+                    if count >= next_report:
+                        report(f"Converted {count:,}/{expected:,} parts ({count / expected:.1%})")
+                        next_report = count + 100_000
         finally:
             source_parts.close()
         if batch:
@@ -120,18 +125,21 @@ class PartsDatabaseBuilder:
             raise OutputValidationError(
                 f"Source count changed during generation: expected {expected}, wrote {count}"
             )
+        report(f"Converted {count:,}/{expected:,} parts")
         return count
 
     def _finalize(self, connection: sqlite3.Connection, part_count: int) -> None:
-        connection.execute(
-            """
-            INSERT INTO categories
-            SELECT DISTINCT "First Category", "Second Category"
-            FROM parts
-            ORDER BY UPPER("First Category"), UPPER("Second Category")
-            """
-        )
-        connection.execute("INSERT INTO parts(parts) VALUES('optimize')")
+        with stage("Build category list"):
+            connection.execute(
+                """
+                INSERT INTO categories
+                SELECT DISTINCT "First Category", "Second Category"
+                FROM parts
+                ORDER BY UPPER("First Category"), UPPER("Second Category")
+                """
+            )
+        with stage("Optimize FTS5 search index"):
+            connection.execute("INSERT INTO parts(parts) VALUES('optimize')")
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         generated = datetime.now(timezone.utc).replace(tzinfo=None)
         connection.execute(
@@ -154,7 +162,8 @@ class PartsDatabaseBuilder:
         connection.executemany(
             "INSERT INTO build_meta VALUES (?, ?)", build_meta.items()
         )
-        connection.commit()
+        with stage("Commit plugin database"):
+            connection.commit()
 
     @staticmethod
     def validate(
@@ -191,24 +200,27 @@ class PartsDatabaseBuilder:
                     "Generated database has an invalid sample Attributes value"
                 )
             if deep:
-                integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
-                if integrity != "ok":
-                    raise OutputValidationError(
-                        f"SQLite integrity check failed: {integrity}"
+                with stage("SQLite integrity check of plugin database"):
+                    integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+                    if integrity != "ok":
+                        raise OutputValidationError(
+                            f"SQLite integrity check failed: {integrity}"
+                        )
+                with stage("Verify part count"):
+                    count = int(
+                        connection.execute("SELECT count(*) FROM parts").fetchone()[0]
                     )
-                count = int(
-                    connection.execute("SELECT count(*) FROM parts").fetchone()[0]
-                )
-                if expected_count is not None and count != expected_count:
-                    raise OutputValidationError(
-                        f"Unexpected part count: expected {expected_count}, got {count}"
+                    if expected_count is not None and count != expected_count:
+                        raise OutputValidationError(
+                            f"Unexpected part count: expected {expected_count}, got {count}"
+                        )
+                with stage("Validate all component attributes"):
+                    invalid_json = int(
+                        connection.execute(
+                            'SELECT count(*) FROM parts '
+                            'WHERE NOT json_valid("Attributes")'
+                        ).fetchone()[0]
                     )
-                invalid_json = int(
-                    connection.execute(
-                        'SELECT count(*) FROM parts '
-                        'WHERE NOT json_valid("Attributes")'
-                    ).fetchone()[0]
-                )
                 if invalid_json:
                     raise OutputValidationError(
                         "Generated database has "
@@ -230,7 +242,8 @@ class PartsDatabaseBuilder:
         try:
             with closing(sqlite3.connect(temp_path)) as connection:
                 self._create_tables(connection)
-                part_count = self._populate(connection)
+                with stage("Convert parts and build FTS5 index", output=temp_path):
+                    part_count = self._populate(connection)
                 self._finalize(connection, part_count)
             size = temp_path.stat().st_size
             with closing(sqlite3.connect(temp_path)) as connection:
@@ -284,29 +297,32 @@ def package_database(
     staged_zip = Path(f"{zip_path}.tmp")
     staged_chunks: list[tuple[Path, Path]] = []
     try:
-        with ZipFile(staged_zip, "w", ZIP_DEFLATED) as archive:
-            archive.write(output_path, arcname=output_path.name)
-        with ZipFile(staged_zip, "r") as archive:
-            members = archive.infolist()
-            if (
-                len(members) != 1
-                or members[0].filename != output_path.name
-                or members[0].file_size != output_path.stat().st_size
-            ):
-                raise OutputValidationError(
-                    "Generated ZIP archive has unexpected contents"
-                )
-            if deep_validation and archive.testzip() is not None:
-                raise OutputValidationError("Generated ZIP archive failed validation")
+        with stage("Compress plugin database", output=staged_zip):
+            with ZipFile(staged_zip, "w", ZIP_DEFLATED) as archive:
+                archive.write(output_path, arcname=output_path.name)
+        with stage("Verify plugin ZIP contents and CRC"):
+            with ZipFile(staged_zip, "r") as archive:
+                members = archive.infolist()
+                if (
+                    len(members) != 1
+                    or members[0].filename != output_path.name
+                    or members[0].file_size != output_path.stat().st_size
+                ):
+                    raise OutputValidationError(
+                        "Generated ZIP archive has unexpected contents"
+                    )
+                if deep_validation and archive.testzip() is not None:
+                    raise OutputValidationError("Generated ZIP archive failed validation")
 
-        with staged_zip.open("rb") as source:
-            index = 1
-            while data := source.read(chunk_size):
-                final = Path(f"{zip_path}.{index:03d}")
-                staged = Path(f"{final}.tmp")
-                staged.write_bytes(data)
-                staged_chunks.append((staged, final))
-                index += 1
+        with stage("Split plugin ZIP into download chunks"):
+            with staged_zip.open("rb") as source:
+                index = 1
+                while data := source.read(chunk_size):
+                    final = Path(f"{zip_path}.{index:03d}")
+                    staged = Path(f"{final}.tmp")
+                    staged.write_bytes(data)
+                    staged_chunks.append((staged, final))
+                    index += 1
 
         for staged, final in staged_chunks:
             os.replace(staged, final)
