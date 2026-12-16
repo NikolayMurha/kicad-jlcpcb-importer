@@ -78,17 +78,17 @@ class CatalogTests(unittest.TestCase):
         after = [asset, *before]
         self.assertEqual(snapshots([*before, asset, dict(name="other.zip"),
                                    dict(asset, id=4, state="starter")]), after)
-        listing.side_effect = [before, after, after[:2]]
+        listing.configure_mock(side_effect=[before, after, after[:2]])
         publish(path, 2)
         self.assertEqual(run.call_count, 2)
         self.assertTrue(run.call_args.args[0][-1].endswith("/assets/1"))
         run.reset_mock()
-        listing.side_effect = [before, [dict(asset, digest="invalid"), *before]]
+        listing.configure_mock(side_effect=[before, [dict(asset, digest="invalid"), *before]])
         with self.assertRaises(ValueError):
             publish(path, 2)
         self.assertEqual(run.call_count, 1)
-        run.side_effect = subprocess.CalledProcessError(1, "gh")
-        listing.side_effect = [before]
+        run.configure_mock(side_effect=subprocess.CalledProcessError(1, "gh"))
+        listing.configure_mock(side_effect=[before])
         with self.assertRaises(subprocess.CalledProcessError):
             publish(path, 2)
         self.assertEqual(run.call_count, 2)
