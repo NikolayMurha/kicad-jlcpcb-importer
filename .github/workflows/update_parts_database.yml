@@ -4,10 +4,15 @@ on:
   schedule:  # 2 hours after jlcparts updates their database
     - cron: "0 5 * * *"
   workflow_dispatch:  # allow for manually trigger workflow
+concurrency:
+  group: parts-database-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build_and_update:
     name: "Update component database and frontend"
     runs-on: ubuntu-latest
+    outputs:
+      metadata: ${{ steps.build.outputs.metadata }}
     steps:
       - name: Install dependencies
         run: |
@@ -37,6 +42,9 @@ jobs:
         run: |
           pip install humanize click
       - name: Update database
+        id: build
+        env:
+          TZ: UTC
         run: |
           set -x
 
@@ -58,9 +66,13 @@ jobs:
           echo "============================================================================================================================="
 
           # creates the converted database in 80M split-zip files in folder db_working
-          python3 jlcparts_db_convert.py
-          # remove the source db, as we don't want to package that one
-          rm db_working/cache.sqlite3
+          python3 jlcparts_db_convert.py --skip-cleanup
+          sqlite3 -readonly -json db_working/parts-fts5.db "
+            SELECT last_update || 'Z' AS generated_at, partcount AS parts_count,
+                   size AS database_size, 'yaqwsx/jlcparts' AS source FROM meta
+          " | jq -e '.[0]' > db_working/database-info.json
+          echo "metadata=$(jq -c . db_working/database-info.json)" >> "$GITHUB_OUTPUT"
+          rm db_working/cache.sqlite3 db_working/parts-fts5.db db_working/parts-fts5.db.zip
           # some info output for sanity check
           ls -lah db_working
           du -cslh db_working
@@ -93,6 +105,28 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+      - uses: actions/checkout@v4
+      - name: Record published database metadata
+        env:
+          METADATA: ${{ needs.build_and_update.outputs.metadata }}
+        run: |
+          set -euo pipefail
+          branch=$(git ls-remote --heads origin refs/heads/database)
+          if [[ -n "$branch" ]]; then
+            git fetch --depth=1 origin refs/heads/database
+            git switch -c database FETCH_HEAD
+          else
+            git switch --orphan database
+          fi
+          jq -e . <<< "$METADATA" > database-info.json
+          git add -- database-info.json
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            generated=$(jq -r .generated_at database-info.json)
+            git commit -m "Update database metadata for $generated"
+            git push origin HEAD:refs/heads/database
+          fi
       # delete-artifact
       - name: Clean
         uses: geekyeggo/delete-artifact@v4
