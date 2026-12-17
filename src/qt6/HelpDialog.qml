@@ -40,14 +40,58 @@ UiDialog {
             spacing: 8
             padding: 0
             background: null
+            SectionTab { text: "About" }
             SectionTab { text: "Quick start" }
             SectionTab { text: "Version history" }
-            SectionTab { text: "About" }
             SectionTab { text: "License" }
         }
         StackLayout {
             currentIndex: tabs.currentIndex
             Layout.fillHeight: true
+            ColumnLayout {
+                spacing: 12
+                RowLayout {
+                    spacing: 14
+                    Image { source: "../../qt-plugin/chip_48.png"; sourceSize: Qt.size(44, 44) }
+                    ColumnLayout {
+                        Heading { text: "JLCPCB Importer Qt 6" }
+                        Label { objectName: "helpVersion"; text: "Version " + help.bridge.qtVersion }
+                    }
+                }
+                Paragraph { text: "Search the JLCPCB catalog and import symbols, footprints and 3D models into KiCad." }
+                Rectangle { Layout.fillWidth: true; height: 1; color: help.palette.mid }
+                RowLayout {
+                    spacing: 10
+                    Column {
+                        Rectangle { width: 30; height: 10; color: "#0057b7" }
+                        Rectangle { width: 30; height: 10; color: "#ffdd00" }
+                        Accessible.name: "Ukrainian flag"
+                    }
+                    Heading { text: "Stand with Ukraine" }
+                }
+                Paragraph {
+                    text: "We condemn Russia’s invasion of Ukraine. You can support Ukraine through UNITED24."
+                }
+                RowLayout {
+                    spacing: 10
+                    LinkButton {
+                        objectName: "helpDonation"
+                        text: "Donate via UNITED24 ↗"
+                        url: "https://u24.gov.ua/donate/"
+                    }
+                    LinkButton {
+                        objectName: "helpRepository"
+                        text: "GitHub repository ↗"
+                        url: help.repository + "/tree/qt6"
+                    }
+                }
+                UiButton {
+                    text: "Territorial Use License 1.0  ›"
+                    flat: true
+                    onClicked: tabs.currentIndex = 3
+                }
+                Item { Layout.fillHeight: true }
+            }
             ColumnLayout {
                 spacing: 8
                 Heading { text: "Search" }
@@ -102,50 +146,6 @@ UiDialog {
                         url: help.repository + "/releases/tag/qt6-" + release.modelData.version
                     }
                 }
-            }
-            ColumnLayout {
-                spacing: 12
-                RowLayout {
-                    spacing: 14
-                    Image { source: "../../qt-plugin/chip_48.png"; sourceSize: Qt.size(44, 44) }
-                    ColumnLayout {
-                        Heading { text: "JLCPCB Importer Qt 6" }
-                        Label { objectName: "helpVersion"; text: "Version " + help.bridge.qtVersion }
-                    }
-                }
-                Paragraph { text: "Search the JLCPCB catalog and import symbols, footprints and 3D models into KiCad." }
-                Rectangle { Layout.fillWidth: true; height: 1; color: help.palette.mid }
-                RowLayout {
-                    spacing: 10
-                    Column {
-                        Rectangle { width: 30; height: 10; color: "#0057b7" }
-                        Rectangle { width: 30; height: 10; color: "#ffdd00" }
-                        Accessible.name: "Ukrainian flag"
-                    }
-                    Heading { text: "Stand with Ukraine" }
-                }
-                Paragraph {
-                    text: "We condemn Russia’s invasion of Ukraine. You can support Ukraine through UNITED24."
-                }
-                RowLayout {
-                    spacing: 10
-                    LinkButton {
-                        objectName: "helpDonation"
-                        text: "Donate via UNITED24 ↗"
-                        url: "https://u24.gov.ua/donate/"
-                    }
-                    LinkButton {
-                        objectName: "helpRepository"
-                        text: "GitHub repository ↗"
-                        url: help.repository + "/tree/qt6"
-                    }
-                }
-                UiButton {
-                    text: "Territorial Use License 1.0  ›"
-                    flat: true
-                    onClicked: tabs.currentIndex = 3
-                }
-                Item { Layout.fillHeight: true }
             }
             ScrollView {
                 id: licenseView
