@@ -37,7 +37,11 @@ with ZipFile(source) as src, ZipFile(dest, "w") as out:
             add(out, "plugins/" + name[len(prefix):], src.read(name))
     add(out, "resources/icon.png", (pcm / "qt-icon.png").read_bytes())
     add(out, "metadata.json", json.dumps(metadata, indent=4) + "\n")
-    install_size = sum(item.file_size for item in out.infolist())
+
+with ZipFile(dest) as package:
+    if any(item.external_attr >> 16 != 0o100644 for item in package.infolist()):
+        raise ValueError("Unexpected permissions in Qt PCM archive")
+    install_size = sum(item.file_size for item in package.infolist())
 
 with open(os.environ["GITHUB_ENV"], "a") as env:
     print("DOWNLOAD_SHA256=" + sha256(dest.read_bytes()).hexdigest(), file=env)
