@@ -29,6 +29,7 @@ src/core/library.py: DC04 Method `update_mapping_data` is never used
 src/core/library.py: DC05 Attribute `row_factory` is never used
 src/core/library.py: DC06 Name `last_update` is never used
 src/core/library.py: DC07 Import `NamedTuple` is never used
+src/core/library.py: DC06 Name `part_count` is never used
 src/core/library_vendor.py: DC04 Method `_uri_prefix` is never used
 src/core/sym_lib_reader.py: DC02 Function `_list_symbols_from_content` is never used
 src/core/sym_lib_reader.py: DC02 Function `list_symbols_elibz` is never used
