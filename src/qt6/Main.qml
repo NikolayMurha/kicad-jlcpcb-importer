@@ -702,7 +702,15 @@ ApplicationWindow {
                             HoverHandler { id: hover }
                             Rectangle { anchors.bottom:parent.bottom; width:parent.width; height:1; color:win.rule }
                             Rectangle { width:2; height:parent.height; color:palette.highlight; visible:row.ListView.isCurrentItem }
-                            Component.onCompleted: if(!images[modelData.code]) backend.thumbnail(modelData.code)
+                            property bool waitingForPhoto: false
+                            Component.onCompleted: waitingForPhoto = !thumbnail.entry && backend.thumbnail(modelData.code)
+                            Connections {
+                                target: backend
+                                enabled: row.waitingForPhoto
+                                function onPicture(code) {
+                                    if (code === row.modelData.code) row.waitingForPhoto = false
+                                }
+                            }
                             Row {
                                 anchors.verticalCenter:parent.verticalCenter
                                 UiCheck {
@@ -724,7 +732,7 @@ ApplicationWindow {
                                     Rectangle {
                                         objectName: "placeholder-" + row.modelData.code
                                         anchors.fill: thumbnail
-                                        visible: thumbnail.status !== Image.Ready
+                                        visible: !thumbnail.loading && thumbnail.status !== Image.Ready
                                         radius: 6
                                         color: Qt.alpha(win.secondary, 0.08)
                                         border.color: Qt.alpha(win.secondary, 0.16)
@@ -735,10 +743,19 @@ ApplicationWindow {
                                             opacity: 0.8
                                         }
                                     }
+                                    BusyIndicator {
+                                        objectName: "photoLoader-" + row.modelData.code
+                                        anchors.centerIn: thumbnail
+                                        width: 24; height: 24
+                                        running: thumbnail.loading
+                                        visible: running
+                                        palette.dark: win.palette.link
+                                    }
                                     Image {
                                         id: thumbnail
                                         objectName: "thumbnail-" + row.modelData.code
                                         readonly property var entry: images[row.modelData.code]
+                                        readonly property bool loading: row.waitingForPhoto || status === Image.Loading
                                         visible: status === Image.Ready
                                         x: 8; y: 3
                                         width: photoSize; height: photoSize

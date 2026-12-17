@@ -287,10 +287,12 @@ class Backend(QObject, ProjectTools):
         self._closing.set()
         self._images.shutdown(wait=False, cancel_futures=True)
 
-    @Slot(str)
+    @Slot(str, result=bool)
     def thumbnail(self, code):
-        if self._closing.is_set() or (self.offline and not self.photos) or code in self._pending_images or parse_lcsc_ids(code) != [code]:
-            return
+        if self._closing.is_set() or (self.offline and not self.photos) or parse_lcsc_ids(code) != [code]:
+            return False
+        if code in self._pending_images:
+            return True
         self._pending_images.add(code)
 
         def load():
@@ -305,6 +307,7 @@ class Backend(QObject, ProjectTools):
             if not self._closing.is_set():
                 self.picture.emit(code, image, photos)
         self._images.submit(load)
+        return True
 
     @Slot(str)
     def _image_done(self, code):

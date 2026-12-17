@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 import unittest
 from unittest.mock import call, patch
@@ -67,7 +68,26 @@ class WindowTest(unittest.TestCase):
             engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
             window = engine.rootObjects()[0]
             window.findChild(QObject, "keyword").setProperty("text", "C1002")
-            window.search()
+            release = Event()
+            gallery = backend.photos.gallery
+
+            def slow_gallery(*args):
+                release.wait(5)
+                return gallery(*args)
+
+            with patch.object(backend.photos, "gallery", side_effect=slow_gallery):
+                try:
+                    window.search()
+                    for _ in range(200):
+                        QTest.qWait(10)
+                        row = window.findChild(QObject, "results").property("currentItem")
+                        if row:
+                            break
+                    self.assertIsNotNone(row)
+                    self.assertTrue(row.findChild(QObject, "photoLoader-C1002").isVisible())
+                    self.assertFalse(row.findChild(QObject, "placeholder-C1002").isVisible())
+                finally:
+                    release.set()
             for _ in range(250):
                 app.processEvents()
                 row = window.findChild(QObject, "results").property("currentItem")
@@ -76,6 +96,7 @@ class WindowTest(unittest.TestCase):
                 time.sleep(.01)
             else:
                 self.fail("Cached thumbnail was not shown offline")
+            self.assertFalse(row.findChild(QObject, "photoLoader-C1002").isVisible())
             settings = window.findChild(QObject, "settings")
             settings.edit()
             QTest.qWait(100)
@@ -368,6 +389,7 @@ class WindowTest(unittest.TestCase):
                 self.assertEqual(window.property("selection").toVariant(), [])
             self.assertEqual(quick.property("text"), "+ Import")
             self.assertTrue(row.findChild(QObject, "placeholder-C1002").isVisible())
+            self.assertFalse(row.findChild(QObject, "photoLoader-C1002").isVisible())
             content = quick.findChild(QObject, "importContent")
 
             def check_centered():
