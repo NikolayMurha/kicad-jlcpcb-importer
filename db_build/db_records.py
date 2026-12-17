@@ -28,6 +28,7 @@ class SourcePart:
     lcsc_attributes: Optional[dict[str, Any]]
     lcsc_manufacturer: str
     rohs: Optional[bool]
+    last_known: Optional[str] = None
 
 
 @dataclass(frozen=True)

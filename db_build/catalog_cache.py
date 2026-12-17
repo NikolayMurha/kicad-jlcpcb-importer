@@ -55,9 +55,21 @@ def merge(current: Path, previous: Path, destination: Path) -> dict:
                 report(f"{table} | {before:,} current rows, {previous_count:,} previous rows")
                 replacements = {}
                 if table == "jlc_components":
-                    replacements = {"present": "0", "sync_seen": "0", "price": "''", "stock": "0"}
-                    with stage("Clear unavailable stock and prices"):
-                        db.execute("UPDATE jlc_components SET price='', stock=0 WHERE present=0")
+                    # Missing IDs keep the last observation. A present row always wins,
+                    # even when the latest confirmed stock is zero or its price is empty.
+                    replacements = {"present": "0", "sync_seen": "0"}
+                    fields = ["stock", "price"]
+                    fields.extend(k for k in ("fetched_at", "last_on_stock") if k in names)
+                    observed = ", ".join(fields)
+                    with stage("Carry previous observations for explicitly missing IDs"):
+                        db.execute(f"""
+                            UPDATE main.jlc_components AS j
+                            SET ({observed}) = (
+                                SELECT {observed} FROM old.jlc_components AS a WHERE a.lcsc=j.lcsc
+                            )
+                            WHERE j.present=0
+                              AND EXISTS (SELECT 1 FROM old.jlc_components AS a WHERE a.lcsc=j.lcsc)
+                        """)
                 projection = ", ".join(
                     replacements.get(name, 'a."' + name.replace('"', '""') + '"')
                     for name in names
@@ -79,7 +91,7 @@ def merge(current: Path, previous: Path, destination: Path) -> dict:
             stats["archived_ids"] = db.execute(
                 "SELECT count(*) FROM jlc_components WHERE present=0"
             ).fetchone()[0]
-            report(f"Archived parts | {stats['archived_ids']:,}")
+            report(f"Parts missing from current snapshot | {stats['archived_ids']:,}")
             db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES ('catalog_merge',?)",
                        (json.dumps(stats),))
             with stage("Commit merged cache"):

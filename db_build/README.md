@@ -44,8 +44,11 @@ publication. The build verifies the GitHub SHA-256 digest before extraction.
 Run `python3 -m db_build.catalog_cache current.sqlite3 previous.zip next.zip`
 on a disposable copy of the upstream cache. This replaces that copy with the
 merged database and writes its compressed successor. Current rows win by
-LCSC ID. Missing parts retain their specifications with zero stock and empty
-prices. Use `--include-not-present --deep-validate` when converting.
+LCSC ID. Absent IDs retain their last stock, price tiers and observation timestamp.
+The full catalog exposes the UTC observation date in the `Last known`
+attribute (`Unknown` if unavailable). A new present row supersedes the
+previous observation, including a confirmed zero. Legacy Pages still
+contain only current parts. Use `--include-not-present --deep-validate` when converting.
 
 After Pages deploys, upload a unique snapshot and verify it before pruning
 older snapshots. Keep the two most recent complete assets. For rollback,

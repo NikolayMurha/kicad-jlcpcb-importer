@@ -155,6 +155,12 @@ def normalize_part(part: SourcePart) -> OutputPart:
         if part.lcsc_attributes is not None
         else part.jlc_attributes
     )
+    price = normalize_price(part.price, part.price_format)
+    if part.last_known is not None:
+        attributes = {**attributes, "Last known": part.last_known}
+        # Keep the original range precision for recovered quotes in the full catalog.
+        if part.price_format == "ranges":
+            price = part.price
     return OutputPart(
         lcsc=f"C{part.lcsc}",
         category=part.category,
@@ -166,7 +172,7 @@ def normalize_part(part: SourcePart) -> OutputPart:
         library_type=part.library_type,
         description=normalize_description(part),
         datasheet=part.datasheet,
-        price=normalize_price(part.price, part.price_format),
+        price=price,
         stock=str(part.stock),
         # Keep the serialization contract of the original converter.  Some
         # consumers compare or display this value as text instead of parsing it.

@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import hashlib
+import json
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -42,9 +43,9 @@ class CatalogTests(unittest.TestCase):
             rows = db.execute(
                 "SELECT [LCSC Part], Manufacturer, Stock, Price FROM parts ORDER BY [LCSC Part]"
             ).fetchall()
-            self.assertEqual(rows[0], ("C1002", "Sunlord LCSC", "0", ""))
+            self.assertEqual(rows[0], ("C1002", "Sunlord LCSC", "123", "1-199:0.0188,200-599:0.0162,600-:0.0091"))
             self.assertEqual(rows[1][2], "200")
-            self.assertEqual(rows[2][3], "")
+            self.assertEqual(rows[2][3], "1-:1.0")
         returned = self.root / "returned.db"
         create_v2(returned)
         refresh(returned, self.new, self.root / "third.zip")
@@ -52,6 +53,42 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT present,stock FROM jlc_components WHERE lcsc=1002"
             ).fetchall(), [(1, 123)])
+
+    def test_price_and_stock_survive_two_gaps_then_confirmed_zero(self):
+        def source(name):
+            path = self.root / name
+            create_v2(path)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("ALTER TABLE jlc_components ADD COLUMN fetched_at INTEGER DEFAULT 1704067200")
+            return path
+
+        previous = self.root / "start.zip"
+        with ZipFile(previous, "w") as archive:
+            archive.write(source("baseline"), "cache.sqlite3")
+        for step, sql in enumerate((
+            "DELETE FROM jlc_components WHERE lcsc=1002",
+            "UPDATE jlc_components SET present=0,stock=0,price='',fetched_at=1800000000 WHERE lcsc=1002",
+            "UPDATE jlc_components SET stock=0,price='' WHERE lcsc=1002",
+        )):
+            fresh = source(f"input{step}")
+            with closing(sqlite3.connect(fresh)) as db:
+                db.execute(sql)
+                db.commit()
+            current = fresh.with_suffix(".zip")
+            refresh(fresh, previous, current)
+            previous = current
+            result = fresh.with_suffix(".db")
+            PartsDatabaseBuilder(fresh, result, include_not_present=True).build()
+            with closing(sqlite3.connect(result)) as db:
+                stock, price, attrs = db.execute(
+                    "SELECT Stock, Price, Attributes FROM parts WHERE [LCSC Part]='C1002'"
+                ).fetchone()
+            if step < 2:
+                self.assertEqual((stock, price), ("123", "1-199:0.0188,200-599:0.0162,600-:0.0091"))
+                self.assertEqual(json.loads(attrs)["Last known"], "2024-01-01")
+            else:
+                self.assertEqual((stock, price), ("0", ""))
+                self.assertNotIn("Last known", json.loads(attrs))
 
     def test_bad_source_cannot_replace_cache(self):
         original = self.old.read_bytes()

@@ -125,8 +125,12 @@ class SourceDatabase:
 
     def _iter_v2(self, batch_size: int) -> Iterator[SourcePart]:
         where = "" if self.include_not_present else "WHERE j.present = 1"
+        with closing(self._connect()) as db:
+            has_date = "fetched_at" in self._columns(db, "jlc_components")
+        as_of = "date(j.fetched_at, 'unixepoch')" if has_date else "NULL"
         query = f"""
             SELECT
+                CASE WHEN j.present=0 THEN coalesce({as_of}, 'Unknown') END AS last_known,
                 j.lcsc, j.category, j.subcategory, j.mfr, j.package, j.joints,
                 j.manufacturer, j.library_type, j.description, j.datasheet,
                 j.price, j.stock, j.attributes, j.rohs,
@@ -158,6 +162,7 @@ class SourceDatabase:
                         price=str(row["price"] or ""),
                         price_format="ranges",
                         stock=int(row["stock"] or 0),
+                        last_known=row["last_known"],
                         jlc_attributes=_json_object(
                             row["attributes"], f"jlc_components.attributes C{row['lcsc']}"
                         ),
