@@ -183,6 +183,25 @@ class Backend(QObject, ProjectTools):
         return False
 
     @Property(str, constant=True)
+    def licenseText(self):
+        try:
+            return (PLUGIN_PATH / "LICENCE.md").read_text(encoding="utf-8")
+        except OSError:
+            return "License file unavailable. See the project repository."
+
+    @Property(str, constant=True)
+    def qtVersion(self):
+        # Source checkouts have both Classic and Qt version files.
+        path = PLUGIN_PATH / "qt-plugin" / "VERSION"
+        if not path.is_file():
+            path = PLUGIN_PATH / "VERSION"
+        try:
+            tag = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return "Development build"
+        return tag.removeprefix("qt6-") if tag.startswith("qt6-") else "Development build"
+
+    @Property(str, constant=True)
     def project(self):
         return str(self.project_path)
 

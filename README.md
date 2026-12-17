@@ -6,12 +6,18 @@ Search the JLCPCB parts catalog by LCSC code, manufacturer part number or
 description. Check the package, datasheet and photos, then import the symbol,
 footprint and available 3D model into your KiCad project.
 
+## 🇺🇦 Stand with Ukraine
+
+We condemn Russia’s invasion of Ukraine and support Ukraine’s sovereignty
+and territorial integrity. You can support Ukraine through [UNITED24](https://u24.gov.ua/donate/).
+
+## Qt 6 beta
+
 **This is the `qt6` development branch.** The PySide6 and QML interface runs
 [as a KiCad IPC plugin](#use-the-qt-plugin-in-kicad-10) or
 [as a standalone window](#run-the-standalone-app). The existing
 [Classic plugin](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/main)
-uses wxPython. The current PCM package installs Classic. You can keep it
-installed while trying QT from this checkout.
+uses wxPython. Classic and Qt have separate PCM packages and can run side by side.
 
 ![Dark theme with seven catalog results, an STM32F103C8T6 selected and its photos and specifications in the component panel](docs/qt6/search.png)
 
@@ -20,7 +26,7 @@ installed while trying QT from this checkout.
 ### Install the beta ZIP
 
 Download the **JLCPCB-Importer-QT** ZIP from the
-[Qt beta release](https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/tag/qt6-2026.12.17-beta.1).
+[Qt beta release](https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/tag/qt6-2026.12.18-beta.2).
 Extract the included `kicad-jlcpcb-importer-QT` folder into the KiCad 10
 plugins directory for your platform.
 
@@ -233,6 +239,13 @@ with `python3 PCM/create_qt_archive.py`.
 
 The [catalog builder](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/catalog)
 is shared by Classic and Qt. Both use the same daily database releases.
+
+## License
+
+The [Territorial Use License 1.0](LICENCE.md) is based on MIT with a territorial
+restriction. Use is prohibited in Russia, Belarus, North Korea and Iran,
+regardless of citizenship. See the license for the full terms.
+Earlier releases retain their original terms.
 
 ## Credits
 

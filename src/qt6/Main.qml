@@ -1109,10 +1109,7 @@ ApplicationWindow {
         contentItem:UiCheck {id:schematic;text:"Include LCSC fields from project schematics"}
         onAccepted:backend.action("Re-import",{schematic:schematic.checked})
     }
-    UiDialog {
-        id:help;width:540;anchors.centerIn:parent;modal:true;title:"Search and import";standardButtons:Dialog.Close
-        contentItem:Label { text:"Search by description, manufacturer part number or C1002, C1003.\nUse Ω and µ for component values. Filters apply to all results.\nClick to select, Shift for a range, Ctrl or Cmd to toggle.\nDouble-click for details. Right-click a value to copy it.\nUse Import in a row for one part or Import (N) in the Photo header for a batch.\nImport writes to the library configured in Settings.\nTools includes BOM, re-import, library manager and cleanup." }
-    }
+    HelpDialog { id: help; objectName: "helpDialog"; bridge: backend }
     Preferences { id:settings;objectName:"settings"; bridge:backend; onPick:function(mode){libraries.launch(mode)} }
     Libraries { id:libraries;objectName:"libraries"; bridge:backend; onPicked:function(refs){settings.insertRefs(refs)} }
 }

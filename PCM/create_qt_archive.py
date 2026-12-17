@@ -20,7 +20,7 @@ def build():
     folder = PurePosixPath("kicad-jlcpcb-importer-QT")
     output = root / "cache" / f"JLCPCB-Importer-QT-{version[4:]}.zip"
     output.parent.mkdir(exist_ok=True)
-    paths = git("ls-tree", "-r", "--name-only", revision, "--", "qt-plugin", "src/core",
+    paths = git("ls-tree", "-r", "--name-only", revision, "--", "LICENCE.md", "qt-plugin", "src/core",
                 "src/importers", "src/qt6", "src/__init__.py", "src/ui/__init__.py",
                 "src/ui/footprint_editor.py", "src/cli.py", "settings.default.json",
                 "icons/mdi-check.png", "icons/mdi-magnify.png", "icons/mdi-chevron-down.png")
@@ -29,7 +29,7 @@ def build():
             path = PurePosixPath(name)
             if path.name.startswith("test_") or path.suffix not in {
                 ".py", ".png", ".svg", ".qml", ".json", ".txt"
-            } and name != "qt-plugin/VERSION":
+            } and name not in {"qt-plugin/VERSION", "LICENCE.md"}:
                 continue
             data = git("show", f"{revision}:{name}")
             target = name.removeprefix("qt-plugin/")
