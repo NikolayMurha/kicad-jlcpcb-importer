@@ -28,6 +28,7 @@ def main() -> int:
         from src.core.kicad_lifecycle import KicadLifecycleMonitor
         from src.core.plugin_paths import PLUGIN_PATH
         from src.ui.mainwindow import AssignLCSCMainDialog
+        from src.ui.qt_invitation import show_qt_invitation
 
         provider = KicadIpcProvider.connect()
         provider.prepare_environment()
@@ -38,6 +39,7 @@ def main() -> int:
             _app,
             app_icon,
         )
+        show_qt_invitation(None)
         dialog = AssignLCSCMainDialog(kicad_provider=provider)
         configure_application_window(dialog, app_icon)
 
