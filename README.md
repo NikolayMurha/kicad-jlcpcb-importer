@@ -2,6 +2,10 @@
 
 <!-- markdownlint-disable MD013 -->
 
+> **Before using the plugin, enable the IPC API in KiCad 10 or later.**
+> Open **Preferences → Preferences → Plugins** and enable the IPC API.
+> Restart KiCad, then look for **JLCPCB Importer** in the PCB Editor toolbar.
+
 Thanks and credit to the original project that inspired this work:
 [Bouni/bouni-kicad-repository](https://github.com/Bouni/bouni-kicad-repository)
 

@@ -198,7 +198,7 @@ class PartSelectorDialog(wx.Dialog):
             choices=self._initial_categories(),
             style=wx.CB_READONLY,
         )
-        self.category.SetHint("e.g. Resistors")
+        # Read-only wxMSW combo boxes have no edit control for SetHint.
 
         part_no_label = wx.StaticText(
             self.advanced_panel,
@@ -246,7 +246,6 @@ class PartSelectorDialog(wx.Dialog):
             HighResWxSize(getattr(self.parent, "window", self), wx.Size(200, 24)),
             style=wx.CB_READONLY,
         )
-        self.subcategory.SetHint("e.g. Variable Resistors")
 
         basic_label = wx.StaticText(
             self.advanced_panel,
