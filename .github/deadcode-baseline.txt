@@ -1,4 +1,3 @@
-db_build/db_source.py: DC05 Attribute `row_factory` is never used
 src/core/application_presentation.py: DC05 Attribute `argtypes` is never used
 src/core/application_presentation.py: DC05 Attribute `argtypes` is never used
 src/core/application_presentation.py: DC05 Attribute `argtypes` is never used

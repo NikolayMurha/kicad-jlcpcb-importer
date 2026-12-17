@@ -202,6 +202,9 @@ root [Classic manifest](plugin.json). The QT development launcher uses a
 [separate manifest](qt-plugin/plugin.json). A separate QT release pipeline
 has yet to be configured.
 
+The [catalog builder](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/catalog)
+is shared by Classic and Qt. Both use the same daily database releases.
+
 ## Credits
 
 Inspired by [Bouni's KiCad repository](https://github.com/Bouni/bouni-kicad-repository).

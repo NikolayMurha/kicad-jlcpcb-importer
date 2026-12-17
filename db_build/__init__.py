@@ -1,1 +1,0 @@
-"""Parts database build pipeline."""
