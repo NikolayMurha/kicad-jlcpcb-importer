@@ -876,10 +876,44 @@ def apply_designator_to_reference(symbol_block: str) -> str:
     return remove_symbol_properties(symbol_block, ["Designator"])
 
 
+IMPORT_PROPERTY = "JLCPCB Imported By"
+IMPORT_VALUE = "JLCPCB Importer"
+
+
+def is_imported(content: str) -> bool:
+    return bool(re.search(rf'\(property\s+"{IMPORT_PROPERTY}"\s+"{IMPORT_VALUE}"', content))
+
+
+def imported_symbol_blocks(content: str):
+    """Keep ownership local to one top-level symbol, including older source tags."""
+    depth = 0
+    for token in re.finditer(r'"(?:[^"\\]|\\.)*"|[()]', content):
+        if token[0] == "(":
+            depth += 1
+            if depth == 2:
+                start = token.start()
+        elif token[0] == ")":
+            if depth == 2 and content.startswith("(symbol", start):
+                block = content[start:token.end()]
+                if is_imported(block) or _get_symbol_property_value(block, "JLCPCB Source Symbol"):
+                    yield block
+            depth -= 1
+
+
+def _mark_symbol(block: str) -> str:
+    if _get_symbol_property_value(block, IMPORT_PROPERTY) is not None:
+        return _set_symbol_property_value(block, IMPORT_PROPERTY, IMPORT_VALUE)
+    marker = (f'(property "{IMPORT_PROPERTY}" "{IMPORT_VALUE}" '
+              '(at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))')
+    nested = re.search(r'\(symbol\s+"', block[1:])
+    pos = nested.start() + 1 if nested else block.rfind(")")
+    return block[:pos] + "\n    " + marker + "\n    " + block[pos:]
+
+
 def add_or_replace_symbol(lib_path: Path, symbol_name: str, symbol_block: str) -> None:
     """Add or replace symbol block in destination .kicad_sym file."""
     ensure_kicad_sym_lib(lib_path)
-    symbol_block = apply_designator_to_reference(symbol_block)
+    symbol_block = _mark_symbol(apply_designator_to_reference(symbol_block))
     content = lib_path.read_text(encoding="utf-8")
     existing = _extract_from_content(content, symbol_name)
     if existing:

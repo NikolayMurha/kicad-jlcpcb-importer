@@ -3,9 +3,6 @@
 import os
 import re
 
-import wx  # pylint: disable=import-error
-import wx.dataview  # pylint: disable=import-error
-
 from .plugin_paths import PLUGIN_PATH
 
 
@@ -29,6 +26,7 @@ def as_bool(value, default: bool = False) -> bool:
 
 def getWxWidgetsVersion():
     """Get wx widgets version."""
+    import wx
     v = re.search(r"wxWidgets\s([\d\.]+)", wx.version())
     v = int(v.group(1).replace(".", ""))
     return v
@@ -44,6 +42,7 @@ def getVersion():
 
 def GetOS():
     """Get String with OS type."""
+    import wx
     return wx.PlatformInformation.Get().GetOperatingSystemIdName()
 
 
@@ -65,6 +64,7 @@ def HighResWxSize(window, size):
 
 def loadBitmapScaled(filename, scale=1.0, static=False):
     """Load a scaled bitmap, handle differences between Kicad versions."""
+    import wx
     if filename:
         path = os.path.join(PLUGIN_PATH, "icons", filename)
         bmp = wx.Bitmap(path)
@@ -85,6 +85,7 @@ def loadBitmapScaled(filename, scale=1.0, static=False):
 
 def loadIconScaled(filename, scale=1.0):
     """Load a scaled icon, handle differences between Kicad versions."""
+    import wx
     bmp = loadBitmapScaled(filename, scale=scale, static=False)
     if getWxWidgetsVersion() > 315:
         return bmp
@@ -93,6 +94,7 @@ def loadIconScaled(filename, scale=1.0):
 
 def apply_button_label_tooltips(window, overwrite: bool = True):
     """Apply button tooltips from button labels for all buttons in a window tree."""
+    import wx
     if window is None:
         return
     stack = [window]

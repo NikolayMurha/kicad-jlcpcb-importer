@@ -37,13 +37,14 @@ def _project_directory(raw_path: str | Path, board_name: str) -> Path:
 class KicadIpcProvider:
     """Small boundary around ``kipy`` used by the rest of the application."""
 
-    def __init__(self, client: Any):
+    def __init__(self, client: Any, identifier: str = PLUGIN_IDENTIFIER):
+        self.identifier = identifier
         self.client = client
         self._board: Optional[Any] = None
         self._context: Optional[ProjectContext] = None
 
     @classmethod
-    def connect(cls) -> "KicadIpcProvider":
+    def connect(cls, identifier: str = PLUGIN_IDENTIFIER) -> "KicadIpcProvider":
         """Connect using the socket and token injected by KiCad."""
 
         if not os.environ.get("KICAD_API_SOCKET"):
@@ -54,9 +55,10 @@ class KicadIpcProvider:
 
         provider = cls(
             KiCad(
-                client_name="com.github.nikolaymurha.kicad-jlcpcb-importer",
+                client_name=identifier,
                 timeout_ms=5000,
-            )
+            ),
+            identifier,
         )
         provider.client.ping()
         version = provider.get_version()
@@ -113,7 +115,7 @@ class KicadIpcProvider:
     def get_plugin_settings_path(self) -> Path:
         """Return KiCad's persistent settings directory for this plugin."""
 
-        return Path(self.client.get_plugin_settings_path(PLUGIN_IDENTIFIER))
+        return Path(self.client.get_plugin_settings_path(self.identifier))
 
     def prepare_environment(
         self,

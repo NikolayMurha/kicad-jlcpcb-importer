@@ -1,0 +1,452 @@
+"""Qt boundary for catalog, project and library operations."""
+
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from hashlib import sha256
+import json
+import sqlite3
+from pathlib import Path
+from threading import Event, Thread
+from time import monotonic
+
+from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot, QUrl
+from PySide6.QtGui import QGuiApplication, QDesktopServices
+
+from ..core.bom_parser import parse_bom_lcsc_ids
+from ..core.helpers import sanitize_lib_name
+from ..core.lcsc_api import LCSC_API
+from ..core.lib_paths import resolve_lib_root, resolve_library_base_name, resolve_target_library_name
+from ..core.library_browser import LibraryBrowser
+from ..core.library_vendor import LibraryVendorService
+from ..core.part_search import parse_lcsc_ids
+from ..core.platform_support import resolve_system_library_root
+from ..core.plugin_paths import PLUGIN_PATH, get_plugin_cache_path, get_plugin_data_path, get_plugin_settings_path
+from ..core.project_tools import ProjectTools
+from ..core.sym_lib_reader import get_connected_elibz_libs, get_connected_fp_libs, get_connected_sym_libs
+from ..core.catalog import Catalog
+from ..core.standalone import load_settings, import_parts
+from .photo_cache import PhotoCache, PhotoProvider
+
+
+@lru_cache(maxsize=512)
+def details(code):
+    api = LCSC_API()
+    response = api.get_part_data(code)
+    if not response["success"]:
+        raise ValueError(response["msg"])
+    data = response["data"]["data"]
+    photos = api.resolve_part_gallery(data)
+    image = api.normalize_external_url(api.resolve_part_image_url(data, "320x320"))
+    return dict(image=image or (photos[0] if photos else ""), photos=photos,
+                pdf=api.resolve_datasheet_url(data), data=data)
+
+
+class Browser(LibraryBrowser):
+    def __init__(self, parent, picker):
+        self.parent = parent
+        self._fp_model_cache = {}
+        project = parent.project_path
+        flags = dict(include_project_tables=not picker, include_user_tables=False)
+        symbols = list(get_connected_sym_libs(project, **flags))
+        if not picker:
+            symbols.extend(get_connected_elibz_libs(project, include_user_tables=False))
+        self._fp_libs = list(get_connected_fp_libs(project, **flags))
+        self.sources = [[(alias, path) for alias, path in libs
+                         if not self._is_current_library_path(path)]
+                        for libs in (symbols, self._fp_libs)]
+
+    def items(self, mode, index, custom):
+        sources = self.sources[mode]
+        if custom:
+            path = Path(custom)
+            if self._is_current_library_path(path):
+                raise ValueError("Choose a source outside the destination library")
+            sources = [(path.stem, path)]
+        elif index:
+            sources = [sources[index - 1]]
+        read = self._list_footprints if mode else self._list_symbols
+        return [dict(name=name, description=desc, alias=alias, path=str(path), fp=fp, model3d=model)
+                for alias, path in sources for name, desc, fp, model in read(path)]
+
+    def copy(self, mode, items):
+        service = LibraryVendorService(self.parent.project_path, self._general_settings(), self._fp_libs)
+        success = 0
+        for item in items:
+            path = Path(item["path"])
+            category = self._category_hint_from_source(path)
+            if mode:
+                ok, msg = service.import_footprint(item["name"], path, item["alias"], category)
+            else:
+                ok, msg = service.import_symbol(item["name"], path, category)
+            success += int(ok)
+            self.parent.log(f"{item['name']} · {msg}")
+        return f"Copied {success}/{len(items)} library items"
+
+
+class Backend(QObject, ProjectTools):
+    result = Signal(str, "QVariant")
+    message = Signal(str)
+    progress = Signal(float)
+    partState = Signal(str, str, str)
+    picture = Signal(str, str, "QStringList")
+    _completed = Signal(str, object, str)
+    busyChanged = Signal()
+    settingsChanged = Signal()
+    libraryNameChanged = Signal()
+    historyChanged = Signal()
+    cacheChanged = Signal()
+    cacheCleared = Signal()
+
+    def __init__(self, project, offline=False):
+        super().__init__()
+        self.project_path = project
+        self.offline = offline
+        self.library = Catalog(get_plugin_data_path() / "parts-fts5.db")
+        self.config = project / "jlcpcb_importer.json"
+        self.config_error = ""
+        try:
+            self.settings = load_settings(project)
+        except (OSError, ValueError, AttributeError) as exc:
+            self.settings = load_settings(None)
+            self.config_error = f"Cannot read {self.config.name}: {exc}"
+        # Keep recent searches independent of the project config rewritten by both plugins.
+        history_file = get_plugin_settings_path() / "qt6-search-history.ini"
+        self._history = QSettings(str(history_file), QSettings.IniFormat)
+        self._history_key = sha256(str(project.resolve()).encode()).hexdigest()
+        legacy = self.settings.get("qt6_search_history", [])
+        if not self._history.contains(self._history_key) and isinstance(legacy, list) and legacy:
+            self._write_history([q for q in legacy if isinstance(q, str) and q.strip()][:10])
+        # The original plugin shares this file. Keep its matching preference on disk.
+        general = self.settings["general"]
+        self._saved_matching = general.get("kicad_symbol_matching_enabled", False)
+        general["kicad_symbol_matching_enabled"] = False
+        self._busy = ""
+        self._completed.connect(self._finish)
+        self._closing = Event()
+        try:
+            self.photos = PhotoCache(get_plugin_cache_path())
+        except (OSError, sqlite3.Error):
+            self.photos = None
+        self._images = ThreadPoolExecutor(max_workers=4)
+        self._pending_images = set()
+        self.picture.connect(self._image_done)
+        self._query = None
+        self._cancel_search = Event()
+        self._cleanup = None
+        self._renames = []
+
+    @Property("QStringList", notify=historyChanged)
+    def searchHistory(self):
+        return self._history.value(self._history_key, [], type=list)
+
+    def _write_history(self, queries):
+        self._history.setValue(self._history_key, queries)
+        self._history.sync()
+        if self._history.status() != QSettings.NoError:
+            self.log("Could not save search history to " + self._history.fileName())
+        self.historyChanged.emit()
+
+    @Slot(str)
+    def rememberSearch(self, query):
+        query = query.strip()
+        history = self.searchHistory
+        if query and history[:1] != [query]:
+            previous = [q for q in history if q.casefold() != query.casefold()]
+            self._write_history([query, *previous[:9]])
+
+    @Slot()
+    def clearHistory(self):
+        # Keep an explicit empty list so legacy searches aren't restored on restart.
+        self._write_history([])
+
+    @Property(str, notify=libraryNameChanged)
+    def libraryName(self):
+        return resolve_target_library_name(
+            self.settings["general"], "", sanitize_lib_name, project_path=self.project_path
+        )
+
+    @Property(str, notify=libraryNameChanged)
+    def libraryPath(self):
+        general = self.settings["general"]
+        name = self.libraryName
+        if general["library_scope"] == "system":
+            folder = resolve_system_library_root(PLUGIN_PATH) / "symbols" / PLUGIN_PATH.resolve().name
+        else:
+            root, _ = resolve_lib_root(general, self.project_path)
+            folder = root / name
+        suffix = ".kicad_sym" if general["lib_format"] == "kicad" else ".elibz"
+        return str(folder / (name + suffix))
+
+    @Property(bool, constant=True)
+    def matchingAvailable(self):
+        return False
+
+    @Property(str, constant=True)
+    def project(self):
+        return str(self.project_path)
+
+    @Property(bool, constant=True)
+    def online(self):
+        return not self.offline
+
+    @Property(str, notify=busyChanged)
+    def busy(self):
+        return self._busy
+
+    @Property("QVariantMap", notify=settingsChanged)
+    def options(self):
+        return self.settings
+
+    def log(self, text):
+        self.message.emit(str(text).rstrip())
+
+    @Slot(QUrl, result=str)
+    def localPath(self, url):
+        return url.toLocalFile()
+
+    @Slot(str)
+    def copy(self, text):
+        QGuiApplication.clipboard().setText(text)
+
+    @Slot(str)
+    def openUrl(self, url):
+        if self.online and QUrl(url).scheme() in ("http", "https"):
+            QDesktopServices.openUrl(QUrl(url))
+
+    def register_photos(self, engine):
+        if self.photos:
+            engine.addImageProvider("parts", PhotoProvider(self.photos, self.offline, self.cacheChanged))
+
+    @Property("QVariantMap", notify=cacheChanged)
+    def cacheInfo(self):
+        return self.photos.info() if self.photos else {}
+
+    @Slot(int, result=bool)
+    def setCacheLimit(self, mb):
+        try:
+            if self.photos and self.photos.info()["limit"] != mb:
+                self.photos.resize(mb)
+                self.cacheChanged.emit()
+            return True
+        except (sqlite3.Error, ValueError) as exc:
+            self.result.emit("Error", str(exc))
+            return False
+
+    @Slot()
+    def clearPhotoCache(self):
+        if self.photos:
+            try:
+                self.photos.clear()
+                self.cacheCleared.emit()
+                self.cacheChanged.emit()
+            except sqlite3.Error as exc:
+                self.result.emit("Error", str(exc))
+
+    @Slot()
+    def shutdown(self):
+        self._closing.set()
+        self._images.shutdown(wait=False, cancel_futures=True)
+
+    @Slot(str)
+    def thumbnail(self, code):
+        if self._closing.is_set() or (self.offline and not self.photos) or code in self._pending_images or parse_lcsc_ids(code) != [code]:
+            return
+        self._pending_images.add(code)
+
+        def load():
+            try:
+                if self.photos:
+                    image, photos = self.photos.gallery(code, self.offline, details)
+                else:
+                    part = details(code)
+                    image, photos = part["image"], part["photos"]
+            except Exception:
+                image, photos = "", []
+            if not self._closing.is_set():
+                self.picture.emit(code, image, photos)
+        self._images.submit(load)
+
+    @Slot(str)
+    def _image_done(self, code):
+        self._pending_images.discard(code)
+
+    @Slot("QVariantMap")
+    def search(self, params):
+        self._cancel_search.set()
+        self._query = params
+        if not self._busy:
+            self._start_search()
+
+    def _start_search(self):
+        self._cancel_search = Event()
+        params = self._query
+        self._query = None
+
+        def run():
+            start = monotonic()
+            rows = self.library.search(params, self._cancel_search)
+            return dict(rows=rows, keyword=params["keyword"].strip(), elapsed=round((monotonic() - start) * 1000),
+                        limited=len(rows) == 1000 and not parse_lcsc_ids(params["keyword"]))
+        self._run("Search", run)
+
+    def _run(self, name, work):
+        self._busy = name
+        self.busyChanged.emit()
+        self.progress.emit(0)
+
+        def worker():
+            try:
+                data = work()
+            except Exception as exc:
+                self._completed.emit(name, None, str(exc) or type(exc).__name__)
+            else:
+                self._completed.emit(name, data, "")
+        Thread(target=worker, daemon=True).start()
+
+    @Slot(str, object, str)
+    def _finish(self, name, data, error):
+        self._busy = ""
+        self.busyChanged.emit()
+        if name != "Search" or self._query is None:
+            if error:
+                self.log(f"{name}: {error}")
+                self.result.emit("Error", error)
+            else:
+                self.result.emit(name, data)
+        if self._query is not None and not self._busy:
+            self._start_search()
+
+    @Slot(str, "QVariantMap")
+    def action(self, name, args):
+        if self._busy:
+            return
+        if self.offline and name in ("Download", "Import", "Details", "Save PDF"):
+            self.result.emit("Error", "Online action disabled in offline mode")
+            return
+        self._run(name, lambda: self._perform(name, args))
+
+    def _perform(self, name, args):
+        if name == "Catalog":
+            if self.config_error:
+                self.log(self.config_error)
+            info = self.library.info()
+            info["imported"] = dict.fromkeys(self._collect_reimport_rows(quiet=True), True)
+            return info
+        if name == "Download":
+            return self.library.download(self.progress.emit)
+        if name == "BOM":
+            ids = parse_bom_lcsc_ids(args["path"])
+            if not ids:
+                raise ValueError("No LCSC IDs found in this BOM")
+            return ids
+        if name == "Details":
+            return details(args["code"])
+        if name == "Save PDF":
+            if QUrl(args["url"]).scheme() not in ("http", "https"):
+                raise ValueError("Invalid datasheet link")
+            response = LCSC_API().download_datasheet(args["url"], Path(args["path"]))
+            if not response["success"]:
+                raise ValueError(response["msg"])
+            return response["msg"]
+        if name == "Re-import":
+            return self._collect_reimport_rows(args["schematic"])
+        if name == "Import":
+            return self._import(args["ids"])
+        if name == "Scan":
+            stats = self.scan_library()
+            for warning in stats["errors"]:
+                self.log(warning)
+            rows = []
+
+            def add(group, kind, name, path, is_file, reason):
+                key = self.cleanup_key(group, path if is_file else (name, path))
+                path = Path(path)
+                location = path.parent if is_file else path
+                if location.is_relative_to(self.project_path):
+                    location = location.relative_to(self.project_path)
+                users = stats.get("model_users", {}).get(path.name.lower(), []) if group == "orphan_models" else []
+                rows.append(dict(key=key, dependencies=[self.cleanup_key("orphan_fps", fp) for fp in users],
+                                 kind=kind, name=name, location=str(location),
+                                 path=str(path), isFile=is_file, reason=reason))
+
+            for key, kind, reason in (
+                ("orphan_fps", "Footprint", "No reference found in symbols, schematics or boards."),
+                ("orphan_models", "3D model", "No reference found in boards or footprints being kept."),
+            ):
+                for path in stats[key]:
+                    add(key, kind, path.name, path, True, reason)
+            files = len(rows)
+            for key, kind in (("stale_sym_libs", "Symbol library"), ("stale_fp_libs", "Footprint library")):
+                for name, path in stats[key]:
+                    add(key, kind, name, path, False, "Library path not found.")
+            self._cleanup = {row["key"] for row in rows}
+            return dict(rows=rows, files=files, warnings=stats["errors"])
+        if name == "Clean" and self._cleanup is not None:
+            selected = self._cleanup.intersection(args.get("selected", []))
+            self._cleanup = None
+            if not selected:
+                return "Nothing selected"
+            # Recheck references in case the board changed during review.
+            return self.clean_library(self.selected_cleanup(self.scan_library(), selected))[0]
+        if name == "Libraries":
+            self.browser = Browser(self, args["picker"])
+            return [[alias for alias, path in items] for items in self.browser.sources]
+        if name == "Browse":
+            return self.browser.items(args["mode"], args["index"], args["path"])
+        if name == "Copy":
+            return self.browser.copy(args["mode"], args["items"])
+        if name == "Rename":
+            count = sum(self._rename_library_artifact(*pair) for pair in self._renames)
+            if count:
+                self._refresh_library_tables_after_rename(self._renames[0][0].parent)
+            self._renames = []
+            return f"Renamed {count} library items"
+        raise ValueError(f"Unknown action {name}")
+
+    def _import(self, codes):
+        try:
+            results = import_parts(self, codes, self.progress.emit, on_state=self.partState.emit)
+        except Exception as exc:
+            for code in codes:
+                self.partState.emit(code, "failed", str(exc))
+            raise
+        success = sum(item["ok"] for item in results)
+        if len(results) == 1 and success:
+            artifacts = results[0]["artifacts"]
+            labels = {"symbol": "Symbol", "footprint": "Footprint", "model_3d": "3D model"}
+            return "  ·  ".join(f"{label} {'✓' if artifacts.get(key) else '—'}" for key, label in labels.items())
+        return f"Imported {success}/{len(results)} parts"
+
+    @Slot("QVariantMap", result=bool)
+    def save(self, patch):
+        if self._busy or self.config_error:
+            self.result.emit("Error", self.config_error or "Wait for the current operation")
+            return False
+        try:
+            updated = {**self.settings, **patch}
+            old, new = self.settings["general"], updated["general"]
+            new["kicad_symbol_matching_enabled"] = False
+            persisted = {**updated, "general": {**new, "kicad_symbol_matching_enabled": self._saved_matching}}
+            tmp = self.config.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(persisted, indent=2, ensure_ascii=False) + "\n", "utf8")
+            tmp.replace(self.config)
+            self.settings = updated
+            self.settingsChanged.emit()
+            if old != new:
+                changed = old.get("lib_prefix") != new.get("lib_prefix")
+                before = resolve_library_base_name(old, project_path=self.project_path)
+                self._sync_shared_meta("lib_prefix" if changed else "")
+                self.libraryNameChanged.emit()
+                if changed and new["library_scope"] != "system":
+                    root, _ = resolve_lib_root(new, self.project_path)
+                    after = resolve_library_base_name(new, project_path=self.project_path)
+                    before, after = sanitize_lib_name(before), sanitize_lib_name(after)
+                    if before in (".", "..") or after in (".", ".."):
+                        return True
+                    self._renames = self._library_rename_pairs(root, before, after)
+                    if self._renames:
+                        self.result.emit("Confirm rename", [f"{a.name} → {b.name}" for a,b,*_ in self._renames])
+            return True
+        except (OSError, ValueError) as exc:
+            self.result.emit("Error", str(exc))
+            return False

@@ -12,7 +12,6 @@ import hashlib
 import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
-import wx  # type: ignore
 from ...core.elibz_native import (
     convert_elibz_with_kicad_cli,
     device_display_name,
@@ -40,7 +39,6 @@ from ...core.sym_lib_reader import (
     set_footprint_meta_property,
     set_footprint_property,
 )
-from ...core.events import LogboxAppendEvent
 from ...core.helpers import (
     PLUGIN_PATH,
     as_bool,
@@ -179,7 +177,7 @@ class KicadImporter:
         self,
         project_path: Path | str,
         python_exe: str,
-        parent_window: Optional[wx.Window] = None,
+        parent_window: Optional[object] = None,
         scope: str = "project",
     ) -> None:
         self.project_path = Path(project_path)
@@ -190,9 +188,136 @@ class KicadImporter:
         self._symbol_index_cache: Dict[str, Tuple[str, Path]] = {}
         self._lcsc_symbol_index_cache: Dict[str, Tuple[str, Path]] = {}
         self._easyeda_pin_map_cache: Dict[str, Dict[str, str]] = {}
+        self.last_artifacts = {
+            "symbol": False,
+            "footprint": False,
+            "model_3d": False,
+        }
 
     def import_part(self, lcsc_id: str) -> Tuple[bool, Path]:
-        return self._import_part_via_elibz(lcsc_id)
+        self.last_artifacts = {
+            "symbol": False,
+            "footprint": False,
+            "model_3d": False,
+        }
+        ok, lib_root = self._import_part_via_elibz(lcsc_id)
+        if ok:
+            self.last_artifacts = self._detect_import_artifacts(lcsc_id)
+        return ok, lib_root
+
+    def _detect_import_artifacts(self, lcsc_id: str) -> Dict[str, bool]:
+        """Inspect the resulting KiCad symbol and its assigned footprint/model."""
+
+        result = {"symbol": False, "footprint": False, "model_3d": False}
+        try:
+            symbols_root, footprints_root, _models_root, lib_name, _lib_root = (
+                self._compute_outputs("")
+            )
+            symbol_lib_path = symbols_root / f"{lib_name}.kicad_sym"
+            wanted = str(lcsc_id or "").strip().upper()
+            symbol_names = {
+                name
+                for name, stored_lcsc in list_symbols_kicad_lcsc_ids(symbol_lib_path)
+                if str(stored_lcsc or "").strip().upper() == wanted
+            }
+            if not symbol_names:
+                return result
+            result["symbol"] = True
+
+            footprint_ref = ""
+            for name, _description, candidate_ref in list_symbols_kicad_meta(
+                symbol_lib_path
+            ):
+                if name in symbol_names and candidate_ref:
+                    footprint_ref = candidate_ref
+                    break
+            if not footprint_ref:
+                return result
+
+            footprint_name = footprint_ref.split(":", 1)[-1].strip()
+            footprint_path = (
+                footprints_root
+                / f"{lib_name}.pretty"
+                / f"{footprint_name}.kicad_mod"
+            )
+            if not footprint_path.is_file():
+                return result
+            result["footprint"] = True
+            footprint_text = footprint_path.read_text(
+                encoding="utf-8", errors="replace"
+            )
+            model_refs = re.findall(r'\(model\s+"([^"]+)"', footprint_text)
+            result["model_3d"] = any(
+                self._model_reference_is_available(ref, footprint_path)
+                for ref in model_refs
+            )
+        except Exception:
+            # Status reporting is best-effort and must not invalidate an import.
+            pass
+        return result
+
+    def _model_reference_is_available(
+        self,
+        model_ref: str,
+        footprint_path: Path,
+    ) -> bool:
+        """Resolve common KiCad model variables and verify the referenced file."""
+
+        ref = str(model_ref or "").strip()
+        if not ref:
+            return False
+        if ref.startswith("kicad-embed://"):
+            return True
+
+        ref = ref.replace("\\", "/")
+        variables = {
+            key: str(value)
+            for key, value in os.environ.items()
+            if key.startswith("KICAD") and key.endswith("_3DMODEL_DIR")
+        }
+        variables["KIPRJMOD"] = str(self.project_path.resolve())
+
+        var_match = re.match(r"^\$\{([^}]+)\}(/.*)?$", ref)
+        if var_match:
+            variable = var_match.group(1)
+            suffix = (var_match.group(2) or "").lstrip("/")
+            configured_root = variables.get(variable)
+            if configured_root:
+                return (Path(configured_root).expanduser() / suffix).is_file()
+            if re.fullmatch(r"KICAD\d+_3DMODEL_DIR", variable):
+                major_match = re.search(r"\d+", variable)
+                major = major_match.group(0) if major_match else ""
+                candidates = [
+                    Path("/Applications/KiCad/KiCad.app/Contents/SharedSupport/3dmodels"),
+                    Path(f"/Applications/KiCad {major}.0/KiCad.app/Contents/SharedSupport/3dmodels"),
+                    Path("/app/share/kicad/3dmodels"),
+                    Path("/usr/local/share/kicad/3dmodels"),
+                    Path("/usr/share/kicad/3dmodels"),
+                ]
+                for env_key in ("PROGRAMFILES", "PROGRAMFILES(X86)"):
+                    program_files = str(os.environ.get(env_key, "")).strip()
+                    if program_files and major:
+                        candidates.append(
+                            Path(program_files)
+                            / "KiCad"
+                            / f"{major}.0"
+                            / "share"
+                            / "kicad"
+                            / "3dmodels"
+                        )
+                return any((root / suffix).is_file() for root in candidates)
+            return False
+
+        path = Path(ref).expanduser()
+        if path.is_absolute():
+            return path.is_file()
+        return any(
+            candidate.is_file()
+            for candidate in (
+                footprint_path.parent / path,
+                self.project_path / path,
+            )
+        )
 
     @property
     def is_system_scope(self) -> bool:
@@ -1792,8 +1917,9 @@ class KicadImporter:
                     log_saved_path=False,
                     skip_models=True,
                 )
+                matching_available = getattr(self.parent_window, "matchingAvailable", True)
                 if not ok:
-                    if isinstance(elibz_importer.last_error, CadDataUnavailableError):
+                    if matching_available and isinstance(elibz_importer.last_error, CadDataUnavailableError):
                         return self._import_part_from_catalog_metadata(
                             lcsc_id=lcsc_id,
                             general=general,
@@ -1888,7 +2014,7 @@ class KicadImporter:
                 builtin_symbol_source_ref: Optional[str] = None
                 builtin_fp_source_ref: Optional[str] = None
                 builtin_matching_enabled = (
-                    self._kicad_builtin_first_enabled(general)
+                    matching_available and self._kicad_builtin_first_enabled(general)
                     and self._kicad_symbol_matching_enabled(general)
                 )
                 if builtin_matching_enabled:
@@ -1941,7 +2067,7 @@ class KicadImporter:
                         )
 
                     self.log("KiCad builtin mapping not found, fallback to EasyEDA conversion.\n")
-                elif self._kicad_builtin_first_enabled(general):
+                elif matching_available and self._kicad_builtin_first_enabled(general):
                     self.log(
                         "KiCad builtin matching disabled by settings; using EasyEDA conversion only.\n"
                     )
@@ -2391,7 +2517,7 @@ class KicadImporter:
     def log(self, msg: str) -> None:
         try:
             if self.parent_window is not None:
-                wx.PostEvent(self.parent_window, LogboxAppendEvent(msg=msg))
+                self.parent_window.log(msg)
         except Exception as e:
             try:
                 print(f"UI log dispatch failed: {e}. Message: {msg}")

@@ -176,6 +176,38 @@ class LCSC_API:
         image_id = data.get("productBigImageAccessId")
         return self.build_file_download_url(image_id)
 
+    def resolve_part_gallery(self, data: dict) -> list[str]:
+        """Collect distinct product photos, keeping size variants out of the gallery."""
+        photos = {}
+
+        def add(value):
+            if isinstance(value, dict):
+                for key in ("bigImage", "imageUrl", "url", "minImage"):
+                    if value.get(key):
+                        add(value[key])
+                        return
+                add(self.build_file_download_url(value.get("productBigImageAccessId") or value.get("accessId")))
+            elif isinstance(value, list):
+                for entry in value:
+                    add(entry)
+            elif isinstance(value, (str, int)):
+                raw = str(value).strip()
+                if raw.isdigit():
+                    raw = self.build_file_download_url(raw)
+                url = self.normalize_external_url(raw)
+                if url.startswith(("https://", "http://")):
+                    full = url.replace("96x96", "900x900")
+                    identity = re.sub(r"/(?:96x96|320x320|900x900)/", "/", full)
+                    photos.setdefault(identity, full)
+
+        add(data.get("bigImage") or data.get("minImage"))
+        for field in ("imageList", "images", "productImages", "productImageList",
+                      "bigImageList", "productBigImageAccessIds"):
+            add(data.get(field))
+        if not photos:
+            add(self.build_file_download_url(data.get("productBigImageAccessId")))
+        return list(photos.values())
+
     @staticmethod
     def normalize_external_url(url: Optional[str], default_host: str = "https://www.lcsc.com") -> str:
         """Normalize URL-like text to an absolute HTTPS URL where possible."""

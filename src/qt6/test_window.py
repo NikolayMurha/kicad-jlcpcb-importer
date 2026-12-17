@@ -1,0 +1,500 @@
+"""Offline Qt smoke test with a temporary project and FTS catalog."""
+
+from contextlib import closing
+import os
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import call, patch
+from zipfile import ZipFile
+
+from ..core.standalone import load_settings
+from ..importers.test_unzip_parts import _make_database
+
+try:
+    from PySide6.QtCore import QObject, QPoint, Qt, QUrl
+    from PySide6.QtQuick import QQuickWindow
+    from PySide6.QtTest import QTest
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQml import QQmlApplicationEngine
+    from .backend import Backend
+except ModuleNotFoundError as exc:
+    if exc.name != "PySide6":
+        raise
+    QGuiApplication = None
+
+
+@unittest.skipUnless(QGuiApplication and os.getenv("QT_QPA_PLATFORM") == "offscreen", "requires offscreen Qt")
+class WindowTest(unittest.TestCase):
+    def test_history_restart(self):
+        with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
+            project = Path(temp).resolve()
+            config = project / "jlcpcb_importer.json"
+            config.write_text('{"qt6_search_history":["10k 0402"]}')
+            first = Backend(project, True)
+            self.assertEqual(first.searchHistory, ["10k 0402"])
+            first.rememberSearch("10 µF")
+            first.shutdown()
+            config.write_text('{}')
+            second = Backend(project, True)
+            self.assertEqual(second.searchHistory, ["10 µF", "10k 0402"])
+            second.clearHistory()
+            second.shutdown()
+            config.write_text('{"qt6_search_history":["10k 0402"]}')
+            self.assertEqual(Backend(project, True).searchHistory, [])
+
+    def test_cached_photo_in_offline_window(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
+            project = Path(temp).resolve()
+            first = Backend(project, False)
+            url, _ = first.photos.gallery("C1002", False, lambda code: dict(image="https://example.invalid/a", photos=[]))
+            with patch("src.qt6.photo_cache._require_requests") as requests:
+                requests.return_value.get.return_value.content = (Path(__file__).parent / "icons/chip.svg").read_bytes()
+                first.photos.image(url.removeprefix("image://parts/"), False)
+            first.shutdown()
+            backend = Backend(project, True)
+            backend.library.path = project / "parts.db"
+            _make_database(backend.library.path, "C1002")
+            with closing(sqlite3.connect(backend.library.path)) as db:
+                db.execute("UPDATE parts SET [Library Type]='Basic'")
+                db.commit()
+            engine = QQmlApplicationEngine()
+            backend.register_photos(engine)
+            engine.setInitialProperties({"backend": backend})
+            engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+            window = engine.rootObjects()[0]
+            window.findChild(QObject, "keyword").setProperty("text", "C1002")
+            window.search()
+            for _ in range(250):
+                app.processEvents()
+                row = window.findChild(QObject, "results").property("currentItem")
+                if row and row.findChild(QObject, "thumbnail-C1002").isVisible():
+                    break
+                time.sleep(.01)
+            else:
+                self.fail("Cached thumbnail was not shown offline")
+            settings = window.findChild(QObject, "settings")
+            settings.edit()
+            QTest.qWait(100)
+            clear = settings.findChild(QObject, "clearPhotoCache")
+            self.assertTrue(clear.isEnabled())
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, clear.mapToScene(QPoint(12, 12)).toPoint())
+            self.assertEqual(backend.cacheInfo["count"], 0)
+            settings.findChild(QObject, "cacheLimit").setProperty("value", 125)
+            settings.save()
+            self.assertEqual(backend.cacheInfo["limit"], 125)
+            window.close()
+            del window, engine
+
+    def test_window(self):
+        self.exercise_window(offline=True)
+
+    @patch("src.qt6.backend.details", return_value={"image": "", "photos": [], "pdf": "", "data": {}})
+    @patch("src.importers.importer.EasyedaImporter")
+    def test_import_button(self, importer, details):
+        instance = importer.return_value
+        instance.last_artifacts = {"symbol": True}
+        instance.import_part.side_effect = [RuntimeError("Test failure"), (True, "demo"), (True, "demo")]
+        self.exercise_window(offline=False)
+        self.assertEqual(instance.import_part.call_args_list, [call("C1002")] * 3)
+        details.assert_called_with("C1002")
+
+    def check_preview(self, window: "QQuickWindow"):
+        photos = [(Path(__file__).parent / "icons" / name).resolve().as_uri()
+                  for name in ("chip.svg", "moon.svg", "sun.svg")]
+        window.setProperty("images", {
+            "C1002": {"url": photos[0], "photos": photos},
+            "C1003": {"url": photos[1], "photos": photos[1:2]},
+        })
+        QTest.qWait(100)
+        results = window.findChild(QObject, "results")
+        preview = window.findChild(QObject, "photoPreview")
+        for field, value in (("MPN", "0402WGF5103TCE"), ("LCSC", "C1002")):
+            copy = window.findChild(QObject, "inspectorCopy" + field)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, copy.mapToScene(QPoint(10, 10)).toPoint())
+            self.assertEqual(QGuiApplication.clipboard().text(), value)
+        image = window.findChild(QObject, "inspectorPhoto")
+        arrow = window.findChild(QObject, "inspector-nextPhoto")
+        self.assertTrue(arrow.isVisible())
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, arrow.mapToScene(QPoint(12, 15)).toPoint())
+        QTest.qWait(100)
+        self.assertEqual(image.property("source").toString(), photos[1])
+        QTest.mouseMove(window, image.mapToScene(QPoint(100, 50)).toPoint())
+        QTest.qWait(300)
+        self.assertTrue(preview.isVisible())
+        self.assertEqual(preview.property("photoIndex"), 1)
+        self.assertLess(preview.x() + preview.width(), image.mapToScene(QPoint()).x())
+        next_button = window.findChild(QObject, "nextPhoto")
+        next_point = next_button.mapToScene(QPoint(12, 15)).toPoint()
+        QTest.mouseMove(window, next_point)
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, next_point)
+        QTest.qWait(80)
+        self.assertEqual(image.property("source").toString(), photos[2])
+        QTest.mouseMove(window, QPoint(830, 420))
+        window.select(1, 0)
+        QTest.qWait(60)
+        self.assertFalse(arrow.isVisible())
+        self.assertFalse(preview.isVisible())
+        window.select(0, 0)
+        QTest.qWait(60)
+        self.assertEqual(image.property("source").toString(), photos[0])
+        self.assertEqual(window.property("rowHeight"), 82)
+        self.assertEqual(window.property("photoSize"), 76)
+        pos = results.mapToScene(QPoint(86, 41)).toPoint()
+        QTest.mouseMove(window, pos)
+        QTest.qWait(300)
+        self.assertTrue(preview.isVisible())
+        self.assertEqual(preview.property("code"), "C1002")
+        next_photo = window.findChild(QObject, "nextPhoto")
+        next_pos = next_photo.mapToScene(QPoint(12, 15)).toPoint()
+        QTest.mouseMove(window, next_pos)
+        QTest.qWait(280)
+        self.assertTrue(preview.isVisible())
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, next_pos)
+        self.assertEqual(preview.property("photoIndex"), 1)
+        strip = window.findChild(QObject, "photoStrip")
+        QTest.mouseMove(window, strip.mapToScene(QPoint(155, 29)).toPoint())
+        QTest.qWait(40)
+        self.assertEqual(preview.property("photoIndex"), 2)
+        QTest.mouseMove(window, pos + QPoint(0, window.property("rowHeight")))
+        QTest.qWait(300)
+        self.assertTrue(preview.isVisible())
+        self.assertEqual(preview.property("code"), "C1003")
+        self.assertFalse(next_photo.isVisible())
+        self.assertEqual(preview.property("photoIndex"), 0)
+        self.assertEqual(window.property("selection").toVariant(), ["C1002"])
+        QTest.mouseMove(window, QPoint(830, 420))
+        QTest.qWait(300)
+        self.assertFalse(preview.isVisible())
+        row = results.property("currentItem")
+        self.assertFalse(row.findChild(QObject, "placeholder-C1002").isVisible())
+        for header_name, item_name in (("photoHeader", "thumbnail-C1002"), ("mpnHeader", "mpnValue")):
+            header = window.findChild(QObject, header_name)
+            item = row.findChild(QObject, item_name)
+            self.assertEqual(header.mapToScene(QPoint(8, 0)).x(), item.mapToScene(QPoint()).x())
+        for field, value in (("MPN", "0402WGF5103TCE"), ("LCSC", "C1002")):
+            button = row.findChild(QObject, "copy-" + field)
+            point = button.mapToScene(QPoint(11, 10)).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+            self.assertEqual(QGuiApplication.clipboard().text(), value)
+            self.assertEqual(window.property("selection").toVariant(), ["C1002"])
+        menu = window.findChild(QObject, "cellMenu")
+        for offset, value in [(17, "0402WGF5103TCE"), (38, "C1002")]:
+            point = results.mapToScene(QPoint(155, offset)).toPoint()
+            QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, point)
+            self.assertEqual(menu.property("value"), value)
+            menu.close()
+            QTest.qWait(100)
+
+    def check_log_layout(self, window, backend):
+        results = window.findChild(QObject, "results")
+        progress = window.findChild(QObject, "jobProgress")
+        panel = window.findChild(QObject, "logPanel")
+        divider = window.findChild(QObject, "logDivider")
+        toggle = window.findChild(QObject, "logButton")
+
+        def geometry():
+            return results.height(), progress.mapToScene(QPoint()).y(), progress.height()
+
+        initial = geometry()
+        self.assertEqual(initial[2], 4)
+        toggle.clicked.emit()
+        QTest.qWait(50)
+        original = panel.height()
+        start = divider.mapToScene(QPoint(100, 4)).toPoint()
+        end = start - QPoint(0, 64)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, end, 20)
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+        QTest.qWait(50)
+        self.assertEqual(panel.height(), original + 64)
+        resized = geometry()
+        self.assertEqual(resized[1:], initial[1:])
+
+        backend._busy = "Import"
+        backend.busyChanged.emit()
+        for value in (0, 42, 100):
+            backend.progress.emit(value)
+            QTest.qWait(30)
+            self.assertEqual(geometry(), resized)
+        backend._busy = ""
+        backend.busyChanged.emit()
+        toggle.clicked.emit()
+        backend.result.emit("Import", "Finished\nDetails in log")
+        QTest.qWait(50)
+        self.assertFalse(panel.isVisible())
+        self.assertEqual(geometry(), initial)
+        toggle.clicked.emit()
+        QTest.qWait(50)
+        self.assertEqual(geometry(), resized)
+        log = panel.findChild(QObject, "logText")
+        close = panel.findChild(QObject, "closeLog")
+        clear = panel.findChild(QObject, "clearLog")
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, close.mapToScene(QPoint(12, 12)).toPoint())
+        self.assertFalse(panel.isVisible())
+        toggle.clicked.emit()
+        QTest.qWait(50)
+        self.assertIn("Details in log", log.property("text"))
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, clear.mapToScene(QPoint(12, 12)).toPoint())
+        self.assertEqual(log.property("text"), "")
+        self.assertTrue(panel.isVisible())
+        self.assertFalse(clear.isEnabled())
+        toggle.clicked.emit()
+
+    def exercise_window(self, offline):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        directory = TemporaryDirectory(dir=".")
+        self.addCleanup(directory.cleanup)
+        project = Path(directory.name).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(project / "plugin-settings")))
+        source = project / "Source.kicad_sym"
+        source.write_text('(kicad_symbol_lib (symbol "Demo" (property "Value" "Demo")))')
+        if offline:
+            with ZipFile(project / "Demo.elibz", "w") as library:
+                library.writestr("device.json", '{"devices":{"demo":{"product_code":"C1002"}}}')
+        (project / "jlcpcb_importer.json").write_text('{"general":{"kicad_symbol_matching_enabled":true}}')
+        (project / "Demo Board.kicad_pro").write_text("{}")
+        backend = Backend(project, offline)
+        self.assertFalse(backend.settings["general"]["kicad_symbol_matching_enabled"])
+        backend.library.path = project / "parts-fts5.db"
+        _make_database(backend.library.path, "C1002")
+        with closing(sqlite3.connect(backend.library.path)) as db:
+            if offline:
+                db.execute("INSERT INTO parts ([LCSC Part]) VALUES ('C1003')")
+            db.execute("UPDATE parts SET [Library Type]='Basic', Price='1-:0.012'")
+            db.execute("""UPDATE parts SET [MFR.Part]='0402WGF5103TCE',
+                          [Stock]='1885' WHERE [LCSC Part]='C1002'""")
+            db.commit()
+        engine = QQmlApplicationEngine()
+        warnings = []
+        engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
+        backend.register_photos(engine)
+        engine.setInitialProperties({"backend": backend})
+        engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+        self.assertTrue(engine.rootObjects())
+        window = engine.rootObjects()[0]
+
+        def settle():
+            for _ in range(500):
+                app.processEvents()
+                if not backend.busy:
+                    return
+                time.sleep(.01)
+            self.fail(backend.busy)
+
+        settle()
+        if not offline:
+            dialog = window.findChild(QObject, "downloadDialog")
+            with patch.object(backend.library, "download", return_value=backend.library.info()) as download:
+                for name in ("cancelDownload", "confirmDownload"):
+                    dialog.open()
+                    QTest.qWait(100)
+                    self.assertLess(dialog.property("height"), 220)
+                    self.assertGreater(dialog.property("height"), 120)
+                    download.assert_not_called()
+                    button = dialog.findChild(QObject, name)
+                    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, button.mapToScene(QPoint(12, 12)).toPoint())
+                    settle()
+                    QTest.qWait(100)
+                    self.assertFalse(dialog.property("visible"))
+                download.assert_called_once()
+        destination = window.findChild(QObject, "libraryDestination")
+        self.assertEqual(destination.property("text"), "Library: Demo_Board")
+        tip = window.findChild(QObject, "libraryPathTip")
+        QTest.mouseMove(window, destination.mapToScene(QPoint(12, 8)).toPoint())
+        QTest.qWait(350)
+        self.assertTrue(tip.property("visible"))
+        self.assertEqual(tip.property("text"), str(project / "libraries/Demo_Board/Demo_Board.kicad_sym"))
+        QTest.mouseMove(window, QPoint(20, 20))
+        appearance = window.findChild(QObject, "appearanceButton")
+        self.assertEqual(window.property("appearance"), "system")
+        for mode, label in (("light", "Light"), ("dark", "Dark"), ("system", "Auto")):
+            appearance.clicked.emit()
+            settle()
+            self.assertEqual(load_settings(project)["qt6_theme"], mode)
+            self.assertEqual(window.property("appearance"), mode)
+            self.assertEqual(appearance.property("text"), "Theme · " + label)
+            if mode != "system":
+                self.assertEqual(window.property("dark"), mode == "dark")
+        window.findChild(QObject, "keyword").setProperty("text", "C1002,C1003" if offline else "C1002")
+        window.search()
+        settle()
+        self.assertEqual(window.findChild(QObject, "results").property("count"), 2 if offline else 1)
+        row = window.findChild(QObject, "results").property("currentItem")
+        self.assertEqual(row.property("modelData")["cells"][8], "$0.012")
+        quick = row.findChild(QObject, "rowImport-C1002")
+        self.assertEqual(quick.isEnabled(), not offline)
+        if offline:
+            self.assertEqual(quick.property("status"), "imported")
+        else:
+            link = row.findChild(QObject, "value-LCSC")
+            with patch("src.qt6.backend.QDesktopServices.openUrl") as open_url:
+                for control in (link, row.findChild(QObject, "copy-LCSC")):
+                    point = control.mapToScene(QPoint(8, 10)).toPoint()
+                    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+                open_url.assert_called_once_with(QUrl("https://www.lcsc.com/product-detail/C1002.html"))
+                self.assertEqual(QGuiApplication.clipboard().text(), "C1002")
+                self.assertEqual(window.property("selection").toVariant(), [])
+            self.assertEqual(quick.property("text"), "+ Import")
+            self.assertTrue(row.findChild(QObject, "placeholder-C1002").isVisible())
+            content = quick.findChild(QObject, "importContent")
+
+            def check_centered():
+                QTest.qWait(40)
+                left = content.x()
+                right = quick.width() - left - content.width()
+                self.assertGreaterEqual(min(left, right), 0)
+                self.assertAlmostEqual(left, right, delta=1)
+
+            for state in ("importing", "ready"):
+                backend.partState.emit("C1002", state, "")
+                check_centered()
+            states = []
+            backend.partState.connect(lambda code, status, error: states.append(status))
+            for expected in ("⚠ Failed", "✓ Imported"):
+                point = quick.mapToScene(QPoint(40, 10)).toPoint()
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+                QTest.mouseMove(window, QPoint(20, 20))
+                settle()
+                check_centered()
+                self.assertEqual(quick.property("text"), expected)
+                self.assertEqual(window.property("selection").toVariant(), [])
+            self.assertEqual(states, ["importing", "failed", "importing", "imported"])
+            QTest.mouseMove(window, point)
+            check_centered()
+            self.assertEqual(quick.property("text"), "↻ Reimport")
+        button = window.findChild(QObject, "importButton")
+        self.assertFalse(button.isVisible())
+        self.assertEqual(window.findChild(QObject, "statusBar").height(), 26)
+        position = row.mapToScene(QPoint())
+        window.select(0, 0)
+        self.assertEqual(row.mapToScene(QPoint()), position)
+        self.assertEqual(button.isVisible(), not offline)
+        if not offline:
+            self.assertEqual(button.property("text"), "Import (1)")
+            self.assertEqual(button.parentItem(), window.findChild(QObject, "photoHeader"))
+        self.assertEqual(window.property("selection").toVariant(), ["C1002"])
+        if offline:
+            window.select(1, Qt.ControlModifier.value)
+            self.assertEqual(window.findChild(QObject, "photoCaption").property("text"), "2 selected")
+            self.assertEqual(row.mapToScene(QPoint()), position)
+            window.select(0, 0)
+            self.check_preview(window)
+            self.check_log_layout(window, backend)
+            stats = dict(errors=[], orphan_fps=[project / "libraries/EPC/KiFootprints/D0727m.kicad_mod"],
+                         orphan_models=[project / "libraries/Models/Long_part_number_with_extra_details_0402_1234567890_Controller.step"],
+                         stale_sym_libs=[("Old symbols", str(project / "Old.kicad_sym"))],
+                         stale_fp_libs=[("Old footprints", str(project / "Old.pretty"))])
+            stats["model_users"] = {stats["orphan_models"][0].name.lower(): stats["orphan_fps"]}
+            with patch.object(backend, "scan_library", return_value=stats), patch.object(
+                backend, "clean_library", return_value=("Cleaned", [])
+            ) as clean:
+                for action in ("cancelCleanup", "confirmCleanup"):
+                    backend.action("Scan", {})
+                    settle()
+                    QTest.qWait(120)
+                    dialog = window.findChild(QObject, "cleanupDialog")
+                    self.assertTrue(dialog.property("visible"))
+                    self.assertEqual(dialog.findChild(QObject, "cleanupRows").property("count"), 4)
+                    rows = dialog.property("scan")["rows"]
+                    self.assertEqual(rows[0]["location"], "libraries/EPC/KiFootprints")
+                    self.assertFalse(rows[2]["isFile"])
+                    self.assertEqual(rows[2]["name"], "Old symbols")
+                    self.assertIn("schematics", rows[0]["reason"])
+                    self.assertIn("footprints being kept", rows[1]["reason"])
+                    self.assertEqual([r["reason"] for r in rows[2:]], ["Library path not found."] * 2)
+                    clean.assert_not_called()
+                    self.assertFalse(dialog.findChild(QObject, "confirmCleanup").isEnabled())
+                    select_all = dialog.findChild(QObject, "chooseAll")
+                    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, select_all.mapToScene(QPoint(10, 10)).toPoint())
+                    QTest.qWait(60)
+                    self.assertTrue(dialog.findChild(QObject, "confirmCleanup").isEnabled())
+                    table = dialog.findChild(QObject, "cleanupRows")
+                    first_row = table.property("currentItem")
+                    lock = first_row.findChild(QObject, "lock-D0727m.kicad_mod")
+                    confirm = dialog.findChild(QObject, "confirmCleanup")
+                    if action == "cancelCleanup":
+                        self.assertEqual(confirm.property("text"), "Clean library (4)")
+                        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, lock.mapToScene(QPoint(12, 12)).toPoint())
+                        self.assertEqual(load_settings(project)["cleanup_locks"], [rows[0]["key"]])
+                    self.assertEqual(confirm.property("text"), "Clean library (2)")
+                    btn = dialog.findChild(QObject, action)
+                    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, btn.mapToScene(QPoint(12, 12)).toPoint())
+                    settle()
+                    QTest.qWait(100)
+                clean.assert_called_once_with(dict(stats, orphan_fps=[], orphan_models=[]))
+        inspector = window.findChild(QObject, "inspectorButton")
+        for opened in (False, True):
+            inspector.clicked.emit()
+            app.processEvents()
+            self.assertEqual(window.property("inspectorOpen"), opened)
+        settings = window.findChild(QObject, "settings")
+        settings.edit()
+        QTest.qWait(80)
+        self.assertFalse(settings.findChild(QObject, "settingsTabs").isVisible())
+        self.assertFalse(backend.matchingAvailable)
+        self.assertLessEqual(settings.property("height"), 500)
+        settings.save()
+        self.assertFalse(backend.settings["general"]["kicad_symbol_matching_enabled"])
+        self.assertTrue(load_settings(project)["general"]["kicad_symbol_matching_enabled"])
+        libraries = window.findChild(QObject, "libraries")
+        with patch("src.core.sym_lib_reader._kicad_dirs", return_value=[]), patch(
+            "src.qt6.backend.get_connected_sym_libs", return_value=[("Source", source)]
+        ):
+            libraries.launch(-1)
+            settle()
+            self.assertEqual(libraries.property("items")[0]["name"], "Demo")
+        libraries.close()
+        self.assertEqual(button.property("enabled"), not offline)
+        if not offline:
+            QTest.qWait(100)
+            point = button.mapToScene(QPoint(40, 12)).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+            settle()
+            self.assertIn("Symbol ✓", window.property("status"))
+        if offline:
+            field = window.findChild(QObject, "keyword")
+            for query in [f"C{i}" for i in range(1000, 1011)] + [" C1002 ", ""]:
+                field.setProperty("text", query)
+                window.search()
+                settle()
+            history = backend.searchHistory
+            self.assertEqual(len(history), 10)
+            self.assertEqual(history[:2], ["C1002", "C1010"])
+            self.assertEqual(len(set(history)), 10)
+            button = window.findChild(QObject, "historyButton")
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, button.mapToScene(QPoint(16, 16)).toPoint())
+            QTest.qWait(120)
+            popup = window.findChild(QObject, "historyPopup")
+            self.assertTrue(popup.property("visible"))
+            self.assertGreater(popup.property("height"), 320)
+            QTest.keyClick(window, Qt.Key_Down)
+            QTest.keyClick(window, Qt.Key_Return)
+            settle()
+            self.assertEqual(field.property("text"), "C1010")
+            self.assertEqual(backend.searchHistory[0], "C1010")
+            QTest.keyClick(window, Qt.Key_Down)
+            QTest.qWait(120)
+            QTest.keyClick(window, Qt.Key_Down)
+            QTest.keyClick(window, Qt.Key_Return)
+            settle()
+            self.assertEqual(field.property("text"), "C1002")
+            self.assertEqual(window.findChild(QObject, "results").property("count"), 1)
+            button.clicked.emit()
+            QTest.qWait(120)
+            window.findChild(QObject, "clearHistory").clicked.emit()
+            self.assertEqual(backend.searchHistory, [])
+            self.assertFalse(button.isEnabled())
+        if offline:
+            self.assertTrue(backend.save({"general": {**backend.settings["general"], "lib_prefix": "My Parts"}}))
+            self.assertEqual(destination.property("text"), "Library: My_Parts")
+            self.assertEqual(tip.property("text"), str(project / "libraries/My_Parts/My_Parts.kicad_sym"))
+        window.openDetails()
+        settle()
+        app.processEvents()
+        window.close()
+        self.assertFalse(warnings, warnings)
+        del window, engine

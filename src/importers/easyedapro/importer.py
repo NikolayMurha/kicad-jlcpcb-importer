@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Optional, Tuple
-import wx  # type: ignore
-from ...core.events import LogboxAppendEvent
+import zipfile
+from ...core.elibz_native import load_elibz_payload, pick_device
 
 from ...core.helpers import PLUGIN_PATH, sanitize_lib_name, as_bool
 from ...core.lib_paths import resolve_lib_root, resolve_library_base_name, resolve_target_library_name
@@ -16,7 +16,7 @@ from ...core.shared_lib import (
     ensure_project_table_links,
     ensure_shared_meta,
 )
-from .component_loader import CadDataUnavailableError, ComponentLoader
+from .component_loader import CadDataUnavailableError, ComponentLoader, getUuidFirstPart
 
 
 class EasyedaProImporter:
@@ -26,7 +26,7 @@ class EasyedaProImporter:
         self,
         project_path: Path | str,
         python_exe: str,
-        parent_window: Optional[wx.Window] = None,
+        parent_window: Optional[object] = None,
         scope: str = "project",
     ) -> None:
         self.project_path = Path(project_path)
@@ -35,6 +35,11 @@ class EasyedaProImporter:
         self.parent_window = parent_window
         self.scope = str(scope).lower()
         self.last_error: Optional[Exception] = None
+        self.last_artifacts = {
+            "symbol": False,
+            "footprint": False,
+            "model_3d": False,
+        }
 
     def _compute_outputs(self) -> Tuple[Path, Path, Path, str, Path]:
 
@@ -83,6 +88,7 @@ class EasyedaProImporter:
                     return
                 gauge = getattr(self.parent_window, "gauge", None)
                 if gauge is not None:
+                    import wx
                     wx.CallAfter(gauge.SetRange, max(1, int(total)))
                     wx.CallAfter(gauge.SetValue, int(current))
         except Exception:
@@ -98,6 +104,11 @@ class EasyedaProImporter:
         skip_models: bool = False,
     ) -> Tuple[bool, Path]:
         self.last_error = None
+        self.last_artifacts = {
+            "symbol": False,
+            "footprint": False,
+            "model_3d": False,
+        }
         symbols_path, _footprints_path, models_3d_path, target_name, lib_root = self._compute_outputs()
         target_path = symbols_path
         elibz_path = target_path / f"{target_name}.elibz"
@@ -161,6 +172,11 @@ class EasyedaProImporter:
                     self.log(f"Library table update failed: {exc}\n")
             if log_saved_path:
                 self.log(f"ComponentLoader saved library: {elibz_path}\n")
+            self.last_artifacts = self._detect_import_artifacts(
+                lcsc_id=lcsc_id,
+                elibz_path=elibz_path,
+                models_dir=models_3d_path,
+            )
             return True, elibz_path
         except CadDataUnavailableError as exc:
             self.last_error = exc
@@ -170,6 +186,41 @@ class EasyedaProImporter:
             self.last_error = exc
             self.log(f"ComponentLoader import failed: {exc}\n")
             return False, elibz_path
+
+    @staticmethod
+    def _detect_import_artifacts(
+        lcsc_id: str,
+        elibz_path: Path,
+        models_dir: Path,
+    ) -> dict[str, bool]:
+        """Report artifacts actually present for one device in an ELIBZ library."""
+
+        result = {"symbol": False, "footprint": False, "model_3d": False}
+        try:
+            payload = load_elibz_payload(elibz_path)
+            device = pick_device(payload, lcsc_id=lcsc_id)
+            if not device:
+                return result
+            attrs = device.get("attributes", {}) or {}
+            symbol_uuid = str(getUuidFirstPart(attrs.get("Symbol")) or "").strip()
+            footprint_uuid = str(getUuidFirstPart(attrs.get("Footprint")) or "").strip()
+            with zipfile.ZipFile(elibz_path, "r") as archive:
+                names = set(archive.namelist())
+            result["symbol"] = bool(
+                symbol_uuid and f"SYMBOL/{symbol_uuid}.esym" in names
+            )
+            result["footprint"] = bool(
+                footprint_uuid and f"FOOTPRINT/{footprint_uuid}.efoo" in names
+            )
+            model_title = str(attrs.get("3D Model Title") or "").strip()
+            result["model_3d"] = bool(
+                model_title and (models_dir / f"{model_title}.step").is_file()
+            )
+        except Exception:
+            # Artifact reporting must never turn an otherwise successful import
+            # into a failure.
+            pass
+        return result
 
     @property
     def is_system_scope(self) -> bool:
@@ -182,7 +233,7 @@ class EasyedaProImporter:
     def log(self, msg: str) -> None:
         try:
             if self.parent_window is not None:
-                wx.PostEvent(self.parent_window, LogboxAppendEvent(msg=msg))
+                self.parent_window.log(msg)
         except Exception as e:
             try:
                 print(f"UI log dispatch failed: {e}. Message: {msg}")

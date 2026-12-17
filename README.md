@@ -1,261 +1,208 @@
-# KiCad JLCPCB Importer
+# JLCPCB Importer QT for KiCad
 
 <!-- markdownlint-disable MD013 -->
 
-> **Before using the plugin, enable the IPC API in KiCad 10 or later.**
-> Open **Preferences → Preferences → Plugins** and enable the IPC API.
-> Restart KiCad, then look for **JLCPCB Importer** in the PCB Editor toolbar.
+Search the JLCPCB parts catalog by LCSC code, manufacturer part number or
+description. Check the package, datasheet and photos, then import the symbol,
+footprint and available 3D model into your KiCad project.
 
-Thanks and credit to the original project that inspired this work:
-[Bouni/bouni-kicad-repository](https://github.com/Bouni/bouni-kicad-repository)
+**This is the `qt6` development branch.** The PySide6 and QML interface runs
+[as a KiCad IPC plugin](#use-the-qt-plugin-in-kicad-10) or
+[as a standalone window](#run-the-standalone-app). The existing
+[Classic plugin](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/main)
+uses wxPython. The current PCM package installs Classic. You can keep it
+installed while trying QT from this checkout.
 
-- Supported platforms: Linux, macOS, and Windows
-- Supported KiCad versions: KiCad 10 and newer
-- Integration: KiCad IPC API (`kipy`), running out of process; the legacy
-  in-process `pcbnew.ActionPlugin` entrypoint is not used.
-- Python-level CI runs on all three platforms. KiCad GUI/runtime behavior is
-  validated separately because KiCad is not installed in CI.
+![Dark theme with seven catalog results, an STM32F103C8T6 selected and its photos and specifications in the component panel](docs/qt6/search.png)
 
-## What it does
+## Use the QT plugin in KiCad 10
 
-- Search the LCSC/JLCPCB catalog
-- Import symbols, footprints, and 3D models via the built-in EasyEDA Pro backend
-- In `KiCad` output mode: try matching built-in KiCad symbols/footprints first (common R/C/L/diode/transistor/IC), then fallback to EasyEDA conversion
-- Choose where to store generated libraries: Project or System (KiCad 10 3rd‑party locations)
-- Auto‑update project library tables (sym‑lib‑table / fp‑lib‑table) and fix 3D paths
-- Configurable library prefix (empty by default) and project library folder (default: `libraries`)
+1. Keep a checkout of this branch in a permanent location. The launcher in
+   [qt-plugin](qt-plugin/) loads the application from the adjacent [src](src/)
+   directory. Copying just the launcher folder leaves the application behind.
+2. Enable the IPC API in **Preferences → Preferences → Plugins**.
+3. From the checkout root, link **only** `qt-plugin` into KiCad's IPC plugins
+   directory. Choose the command for your platform below.
+4. Restart KiCad and allow it to set up the QT plugin's
+   [Python dependencies](qt-plugin/requirements.txt). Open a board and choose
+   **Tools → External Plugins → JLCPCB Importer QT** in the PCB Editor.
 
-### KiCad-first mapping settings
+The QT plugin opens the active board's project. It has its own plugin ID and
+Python environment. Both interfaces can write to the same project settings
+and library files, so finish an import in one before using the other.
 
-The default output mode is `general.lib_format = "kicad"`:
-
-- `general.kicad_builtin_first` (default `true`) enables built-in KiCad lookup before EasyEDA fallback.
-- Symbol index cache is persisted in the directory assigned by KiCad's IPC API with TTL.
-- `general.kicad_symbol_index_ttl_sec` (default `86400`) controls symbol index cache lifetime.
-- `general.kicad_symbol_index_max_libs` limits number of symbol libraries used for index building.
-- `general.kicad_footprint_fuzzy_max_libs` / `general.kicad_footprint_fuzzy_max_files_per_lib` limit fuzzy footprint scanning.
-- `general.kicad_symbol_map` maps logical component kinds (`resistor`, `capacitor`, `bjt`, `ic`, ...) to preferred symbol refs like `Device:R` or `Transistor_BJT:Q_NPN_BCE`.
-- `general.kicad_footprint_map` can pin preferred footprint refs or libraries (supports `${package}` placeholder), for example:
-  - `["Resistor_SMD:R_${package}_*"]`
-  - `["Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"]`
-
-## Requirements and limitations
-
-- Enable the IPC API in KiCad under `Preferences → Preferences → Plugins`.
-- KiCad's Plugin and Content Manager creates the plugin environment and installs
-  `requirements.txt` before launch. This includes `kicad-python`, wxPython, and
-  OpenCascade bindings used for STEP normalization.
-- KiCad currently does not provide an IPC API to force refresh or reload library tables (symbols/footprints) at runtime.
-- After importing a component (and updating `sym-lib-table` / `fp-lib-table` on disk), restart KiCad or reopen the project to see newly added libraries in browsers and pickers.
-- In System storage mode, KiCad auto‑scans configured 3rd‑party folders and applies your configured nickname prefix, but visibility in the current session may still require a restart.
-
-## Known issues
-
-- Footprints may not appear in the library browsers due to KiCad's `fp-info-cache`.
-  - Workaround: after import, close KiCad, delete `fp-info-cache` in the project folder, then start KiCad again.
-
-Screenshots
-
-- Search: `images/search.png`
-
-![Search](images/search.png)
-
-- Part details: `images/details.png`
-
-![Part details](images/details.png)
-
-- Settings: `images/settings.png`
-
-![Settings](images/settings.png)
-
-- Symbol library: `images/symbol_library.png`
-
-![Symbol library](images/symbol_library.png)
-
-- Symbol properties: `images/symbol_properties.png`
-
-![Symbol properties](images/symbol_properties.png)
-
-## Installation 💾
-
-### KiCAD PCM
-
-Add my custom repo to *the Plugin and Content Manager*, the URL is:
+### macOS
 
 ```sh
-https://raw.githubusercontent.com/NikolayMurha/kicad-repository/main/repository.json
+plugins="$HOME/Documents/KiCad/10.0/plugins"
+mkdir -p "$plugins"
+ln -s "$PWD/qt-plugin" "$plugins/kicad-jlcpcb-importer-QT"
 ```
 
-![PCM Repository](images/pcm_repository.png)
-
-From there you can install the plugin via the GUI.
-
-### Git (development)
-
-Clone this repository into KiCad 10's IPC plugin folder. Unlike old Action
-Plugins, it must not be installed under `scripting/plugins`.
-
-#### Linux
+### Linux
 
 ```sh
-cd /home/{username}/.local/share/kicad/10.0/plugins
-git clone https://github.com/NikolayMurha/kicad-jlcpcb-importer.git
+plugins="$HOME/.local/share/kicad/10.0/plugins"
+mkdir -p "$plugins"
+ln -s "$PWD/qt-plugin" "$plugins/kicad-jlcpcb-importer-QT"
 ```
 
-#### macOS
-
-```sh
-cd ~/Documents/KiCad/10.0/plugins
-git clone https://github.com/NikolayMurha/kicad-jlcpcb-importer.git
-```
-
-#### Windows (PowerShell)
+### Windows PowerShell
 
 ```powershell
-cd "$env:APPDATA\kicad\10.0\plugins"
-git clone https://github.com/NikolayMurha/kicad-jlcpcb-importer.git
+$plugins = Join-Path $env:APPDATA 'kicad\10.0\plugins'
+New-Item -ItemType Directory -Force -Path $plugins
+New-Item -ItemType Junction -Path (Join-Path $plugins 'kicad-jlcpcb-importer-QT') -Target (Resolve-Path '.\qt-plugin').Path
 ```
 
-You may need to create the `plugins` folder if it does not exist. Restart KiCad
-after cloning so it discovers `plugin.json` and creates the managed Python
-environment.
+If the link already exists and points to this checkout, skip the link step.
+Reopen the QT window after Python or QML edits. Restart KiCad after changes
+to the plugin manifest or dependencies.
 
-## Usage 🥳
+## Run the standalone app
 
-To access the plugin choose `Tools → External Plugins → JLCPCB Importer` from the *PCB Editor* menus
+Use a Python environment with SQLite FTS5 and the trigram tokenizer. Run these
+commands from the checkout root, replacing `./my-project` with an existing
+project directory. On Windows, use `python` if that is your interpreter name.
 
-Checkout this screencast, it shows quickly how to use this plugin:
+```sh
+python3 -m pip install -r requirements-qt6.txt
+python3 -m src.qt6 ./my-project
+```
 
-> Note: usage instructions are intentionally omitted for now.
+The app works without the KiCad GUI. **KiCad output requires a compatible
+`kicad-cli`** for EasyEDA conversion. If discovery fails, set `KICAD_CLI` to
+the executable's full path. You can also choose EasyEDA Pro output in Settings.
 
-## System library locations (KiCad 10)
+If you omit the project argument, the app uses the current directory.
+Check the **Library** header before importing. Hover over it to see the
+destination file.
 
-When you choose System as the storage location, generated libraries are placed under KiCad’s 3rd‑party folders.
+## Find and import parts
 
-- macOS
-  - `/Users/{user}/Documents/KiCad/10.0/3rdparty/symbols/{plugin_dir_name}`
-  - `/Users/{user}/Documents/KiCad/10.0/3rdparty/footprints/{plugin_dir_name}`
-  - `/Users/{user}/Documents/KiCad/10.0/3rdparty/3dmodels/{plugin_dir_name}`
+On first launch, choose **Download** to install the local catalog. Allow several
+GB of free disk space. **Update database** replaces the local catalog. Stock and
+unit prices reflect the catalog snapshot dated in the status bar.
 
-- Linux
-  - `~/.local/share/kicad/10.0/3rdparty/symbols/{plugin_dir_name}`
-  - `~/.local/share/kicad/10.0/3rdparty/footprints/{plugin_dir_name}`
-  - `~/.local/share/kicad/10.0/3rdparty/3dmodels/{plugin_dir_name}`
+1. Press **Ctrl+K** or **⌘K** to focus search. Try `STM32F103C8T6`, `10k 0402`
+   or a list such as `C8734, C14663, C25804`. The dropdown recalls the last
+   ten distinct searches for this project.
+2. Open **Filters** to narrow results by manufacturer, package, category,
+   library type or availability. Select a row to inspect its specifications.
+   Click the LCSC code to open the product page or use the adjacent copy icon
+   to copy the code. **PDF** opens the datasheet when available.
+3. Click **Import** in a row for one component. For multiple parts, check the
+   rows and click **Import (N)** in the table header. **Load BOM** reads LCSC
+   codes from CSV, TSV, delimited TXT or XLSX files and selects matching rows
+   for review.
+4. Check the status bar for the import result. Open **Log** for details.
+   If new libraries are missing in KiCad, reopen the project or restart KiCad
+   to reload its library tables.
 
-- Windows
-  - `%APPDATA%\kicad\10.0\3rdparty\symbols\{plugin_dir_name}`
-  - `%APPDATA%\kicad\10.0\3rdparty\footprints\{plugin_dir_name}`
-  - `%APPDATA%\kicad\10.0\3rdparty\3dmodels\{plugin_dir_name}`
+![Light theme with filters open and three checked components ready for batch import](docs/qt6/batch.png)
 
-## Icons
+### Photos and component details
 
-This plugin makes use of a lot of icons from the excellent [Material Design Icons](https://materialdesignicons.com/)
+Hover over a thumbnail to enlarge it. Use the arrows or point at a gallery
+thumbnail to change the view. The component panel on the right also has an
+inline gallery. Press **Escape** to dismiss the enlarged preview.
+
+![Enlarged STM32F103C8T6 photo with four gallery views](docs/qt6/gallery.png)
+
+The toolbar buttons at the top right toggle the component panel and cycle
+through **Light**, **Dark** and **Auto**. Auto follows the system theme.
+The screenshots use a sample project and product photos from JLCPCB.
+
+## Settings and storage
+
+![Importer settings with project storage, KiCad output and a 500 MB image cache limit](docs/qt6/settings.png)
+
+| Storage | Where imports go |
+| --- | --- |
+| Project | A library folder inside the project. With default settings, a project named SensorHub uses `libraries/SensorHub/SensorHub.kicad_sym`. |
+| Shared | A library directory shared by projects. Changes can affect every project linked to it. |
+| System | KiCad's third-party library folders for symbols, footprints and 3D models. |
+
+**Name / prefix** overrides the automatic library name. The app reads
+[settings.default.json](settings.default.json) and saves project preferences
+in `jlcpcb_importer.json`. KiCad output uses EasyEDA conversion. Automatic
+matching against built-in KiCad libraries is disabled in QT.
+
+**Image cache** shows the disk usage and image count. The default limit is
+500 MB across projects in the same QT installation. Save a smaller limit to
+evict the least recently used photos first. **Clear cache** immediately removes
+cached photos and leaves the parts database and search history intact.
+
+### Offline use
+
+```sh
+python3 -m src.qt6 --offline ./my-project
+```
+
+Offline mode supports local search, BOM review, cached photos and local
+library operations. Downloads, external links and LCSC imports are disabled.
+The app reuses a catalog in `jlcpcb/parts-fts5.db` when present. KiCad can
+also store the catalog in its plugin settings directory. If the standalone
+app cannot see an existing catalog, check which location each launch uses.
+
+## Review and maintain libraries
+
+- **Tools → Library manager** browses symbols and footprints and copies selected
+  items into the destination library.
+- **Tools → Re-import all** collects LCSC codes from connected libraries.
+  You can include schematic fields. Review the list before confirming because
+  re-import can overwrite existing parts.
+- **Tools → Clean library** lists candidates with a reason and a proposed
+  action. Nothing is selected initially. Check only the items you want to
+  remove. File deletion is permanent.
+
+![Cleanup review showing a locked LED footprint, its retained 3D model and six selected files](docs/qt6/cleanup.png)
+
+Click the **padlock** to protect an item from cleanup. Locks are saved
+immediately for this project, even if you cancel. Keeping a footprint also
+keeps its referenced models. The lock applies only to cleanup. It does not
+block re-import.
+
+The importer adds a hidden `JLCPCB Imported By` property to new KiCad symbols
+and footprints. Cleanup skips unmarked footprints, including older imports.
+It checks 3D models separately for references in boards and retained footprints.
+In shared and system storage, cleanup only checks for stale library entries.
+
+## Command line
+
+The [CLI](src/cli.py) runs without PySide6. Search uses the local database.
+Use `--dry-run` to check IDs and the destination without downloading parts or
+writing libraries. A dry run cannot verify that a supplier has CAD data.
+
+```sh
+python3 -m src.cli search C8734
+python3 -m src.cli search "ferrite bead" --package 0603 --stock --limit 5
+python3 -m src.cli import C8734 C14663 --project ./my-project --dry-run
+python3 -m src.cli import C8734 C14663 --project ./my-project --scope project --format kicad
+python3 -m src.cli import --bom parts.csv --project ./my-project --format easyeda_pro
+python3 -m src.cli import --help
+```
+
+The CLI writes JSON to stdout and logs to stderr. Exit code `0` means success,
+`1` means at least one import failed, and `2` indicates invalid input or a
+setup error. CLI overrides apply only to the current invocation.
 
 ## Development
 
-1. Fork repo
-2. Git clone forked repo
-3. Install pre-commit `pip install pre-commit`
-4. Setup pre-commit `pre-commit run`
-5. Create feature branch `git switch -c my-awesome-feature`
-6. Make your changes
-7. Commit your changes `git commit -m "Awesome new feature"`
-8. Push to GitHub `git push`
-9. Create PR
-
-Make sure you make use of pre-commit hooks in order to format everything nicely with `black`
-In the near future I'll add `ruff` / `pylint` and possibly other pre-commit-hooks that enforce nice and clean code style.
-
-## Release versioning
-
-Plugin releases use calendar versions in the exact form `YYYY.MM.DD`, without a
-`v` prefix. Only one release is created per calendar date.
-
-Release procedure:
-
-1. Set the root `VERSION` file to the release date.
-2. Merge the release commit into `main` and wait for CI to pass.
-3. Create a tag with the same value as `VERSION`, pointing at that exact commit.
-4. Publish a GitHub Release for the tag.
-
-The PCM workflow checks out the tag rather than a branch, validates the calendar
-date, verifies that `VERSION` matches the tag, and then publishes
-`KiCAD-PCM-YYYY.MM.DD.zip`. A manual PCM workflow run also requires an existing
-release tag and packages that tag only.
-
-## Notes
-
-- This fork focuses on searching LCSC parts and managing KiCad library assignments with a bundled EasyEDA Pro importer.
-- Fabrication (Gerber/CPL/BOM) features from the original tool are not included.
-
-## Python dependencies
-
-Runtime packages are declared in `requirements.txt`. KiCad 10 installs them into
-an isolated environment for this IPC plugin. The repository no longer vendors
-or updates packages in a plugin-local `lib/` directory at runtime.
-
-New database and symbol-index caches use the persistent plugin directory
-provided by KiCad's IPC API. An existing `<plugin>/jlcpcb` database is reused in
-place so upgrades do not duplicate a multi-gigabyte cache.
-
-## Standalone mode
-
-Allows the plugin UI to be started without KiCAD, enabling debugging with an IDE like pycharm / vscode.
-
-Standalone mode is under development.
-
-### Standalone limitations
-
-- All board / footprint / value data are hardcoded stubs, see standalone_impl.py
-
-### How to use
-
-To use the plugin in standlone mode you'll need to identify three pieces of information specific to your Kicad version, plugin path, and OS.
-
-#### Python
-
-The `{KiCad python}` should be used, this can be found at different locations depending on your system:
-
-- macOS: `/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3`
-- Linux: `/usr/bin/python3`
-- Windows: `C:\Program Files\KiCad\{version}\bin\python.exe`
-
-#### Command line
-
-- Change to the repository root.
-- Run `__main__.py` with a Python environment containing wxPython and the other
-  packages from `requirements.txt`.
-
-For example:
+Run the Qt window, IPC launcher, cache, cleanup and CLI tests from the
+checkout root. The window tests use Qt's offscreen platform and local fixtures.
 
 ```sh
-cd {kicad-jlcpcb-importer repository}
-{kicad_python} __main__.py
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Fusion \
+  python3 -m unittest src.qt6.test_window src.qt6.test_ipc src.qt6.test_photo_cache src.core.test_cleanup src.test_cli
 ```
 
-For example on Mac:
+The [current PCM workflow](.github/workflows/kicad-pcm.yml) packages the
+root [Classic manifest](plugin.json). The QT development launcher uses a
+[separate manifest](qt-plugin/plugin.json). A separate QT release pipeline
+has yet to be configured.
 
-```sh
-/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3 __main__.py
-```
+## Credits
 
-For example on Linux:
-
-```sh
-python3 __main__.py
-```
-
-For example on Windows PowerShell:
-
-```powershell
-& "C:\Program Files\KiCad\10.0\bin\python.exe" __main__.py
-```
-
-#### IDE
-
-- Configure the command line as `{kicad_python} __main__.py`.
-- Set the working directory to the repository root.
-
-If using PyCharm or JetBrains IDEs, set the interpreter to KiCad's python, `{Kicad python}` and under 'run configuration' select Python.
-
-Select `__main__.py` as the script path.
+Inspired by [Bouni's KiCad repository](https://github.com/Bouni/bouni-kicad-repository).
+Toolbar icons include [Material Design Icons](https://materialdesignicons.com/).

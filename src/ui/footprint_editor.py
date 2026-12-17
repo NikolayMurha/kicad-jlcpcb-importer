@@ -100,19 +100,16 @@ class FootprintEditor:
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_path, dest_path)
 
-        if not old_models:
-            return False
-        try:
-            new_text = dest_path.read_text(encoding="utf-8", errors="replace")
-            if cls._has_model_blocks(new_text):
-                return False
-            patched = cls._insert_model_blocks(new_text, old_models)
-            if patched != new_text:
-                dest_path.write_text(patched, encoding="utf-8")
-                return True
-        except Exception:
-            return False
-        return False
+        from ..core.sym_lib_reader import IMPORT_PROPERTY, IMPORT_VALUE, set_footprint_meta_property
+
+        content = dest_path.read_text(encoding="utf-8")
+        marked = set_footprint_meta_property(content, IMPORT_PROPERTY, IMPORT_VALUE)
+        patched = marked
+        if old_models and not cls._has_model_blocks(marked):
+            patched = cls._insert_model_blocks(marked, old_models)
+        if patched != content:
+            dest_path.write_text(patched, encoding="utf-8")
+        return patched != marked
 
     @staticmethod
     def _is_abs(p: str) -> bool:

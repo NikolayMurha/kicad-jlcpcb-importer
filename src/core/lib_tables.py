@@ -135,6 +135,7 @@ class LibTablesManager:
         table_path: Path,
         table_kind: str,
         project_path: Optional[Path],
+        selected=None,
     ) -> int:
         content = self._read(table_path)
         if not content:
@@ -157,6 +158,10 @@ class LibTablesManager:
                     table_dir=table_path.parent,
                     project_path=project_path,
                 ):
+                    if selected is not None:
+                        target = self._resolved_uri_path(uri, table_path.parent, project_path)
+                        if (name, target) not in selected:
+                            continue
                     keep = False
                     removed += 1
                     self._log(f"Removed invalid {table_kind} entry: {name} -> {uri}\n")
@@ -423,6 +428,7 @@ class LibTablesManager:
     def prune_invalid_table_paths(
         self,
         project_path: Optional[Path] = None,
+        *, symbols=None, footprints=None,
     ) -> Tuple[int, int]:
         """Remove table entries that point to missing filesystem paths.
 
@@ -432,6 +438,6 @@ class LibTablesManager:
         fp_tbl = self.project_dir / "fp-lib-table"
         proj = Path(project_path) if project_path is not None else self.project_dir
 
-        removed_sym = self._prune_invalid_entries_from_table(sym_tbl, "sym-lib-table", proj)
-        removed_fp = self._prune_invalid_entries_from_table(fp_tbl, "fp-lib-table", proj)
+        removed_sym = self._prune_invalid_entries_from_table(sym_tbl, "sym-lib-table", proj, symbols)
+        removed_fp = self._prune_invalid_entries_from_table(fp_tbl, "fp-lib-table", proj, footprints)
         return removed_sym, removed_fp

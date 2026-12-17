@@ -5,12 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 import re
-import wx  # type: ignore
-
-try:  # optional UI logger event
-    from ..core.events import LogboxAppendEvent  # type: ignore
-except Exception:  # pragma: no cover
-    LogboxAppendEvent = None  # type: ignore
 
 
 class SymbolEditor:
@@ -23,7 +17,7 @@ class SymbolEditor:
     - For any symbol with <=2 pins: make pins `(pin passive line ...)` and clear pin name; hide pin numbers
     """
 
-    def __init__(self, sym_path: Path | str, symbol_id: str, parent_window: Optional[wx.Window] = None):
+    def __init__(self, sym_path: Path | str, symbol_id: str, parent_window: Optional[object] = None):
         self.parent_window = parent_window
         self.sym_path = Path(sym_path)
         self.symbol_id = symbol_id
@@ -33,8 +27,8 @@ class SymbolEditor:
 
     def _log(self, msg: str) -> None:
         try:
-            if self.parent_window is not None and LogboxAppendEvent is not None:
-                wx.PostEvent(self.parent_window, LogboxAppendEvent(msg=f"[SymbolEditor] {msg}\n"))
+            if self.parent_window is not None:
+                self.parent_window.log(f"[SymbolEditor] {msg}\n")
             else:
                 print(f"[SymbolEditor] {msg}")
         except Exception:

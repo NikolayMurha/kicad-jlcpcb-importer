@@ -58,6 +58,30 @@ class LcscApiTests(unittest.TestCase):
         self.assertIn("Chrome/", headers["User-Agent"])
         self.assertIn("application/json", headers["Accept"])
 
+    def test_gallery_normalizes_and_deduplicates_photo_variants(self):
+        api = lcsc_api.LCSC_API()
+        data = {
+            "minImage": "//example.test/96x96/a.png",
+            "imageList": [
+                {"url": "https://example.test/320x320/a.png"},
+                {"imageUrl": "https://example.test/b.png"},
+                {"accessId": "12345"},
+                "file:///invalid",
+                None,
+            ],
+        }
+        self.assertEqual(api.resolve_part_gallery(data), [
+            "https://example.test/900x900/a.png",
+            "https://example.test/b.png",
+            api.build_file_download_url("12345"),
+        ])
+
+    def test_gallery_single_image_and_no_image(self):
+        api = lcsc_api.LCSC_API()
+        self.assertEqual(api.resolve_part_gallery({}), [])
+        self.assertEqual(api.resolve_part_gallery({"productBigImageAccessId": "123"}),
+                         [api.build_file_download_url("123")])
+
     def test_http_error_is_raised_before_json_decode(self) -> None:
         response = _Response(403)
         lcsc_api.requests = _Requests(response)

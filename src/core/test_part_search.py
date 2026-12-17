@@ -38,6 +38,45 @@ class PartSearchTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.connection.close()
 
+    def search_ids(self, keyword, **filters):
+        query, values = build_parts_search_query(
+            {"keyword": keyword, **filters}, "LCSC Part", "ASC"
+        )
+        return [row[0] for row in self.connection.execute(query, values)]
+
+    def test_exact_id_excludes_prefixes_and_other_columns(self) -> None:
+        self.connection.executemany(
+            'INSERT INTO parts ("LCSC Part", "MFR.Part", "Description") VALUES (?, ?, ?)',
+            [("C171671", "", ""), ("C1716710", "", ""), ("C22", "C171671", "C171671")],
+        )
+        self.assertEqual(self.search_ids("C171671"), ["C171671"])
+        self.assertEqual(self.search_ids("C17167"), [])
+        self.assertEqual(
+            self.search_ids(" c171671, C22, C171671, C99999, "), ["C171671", "C22"]
+        )
+
+    def test_exact_ids_respect_filters_and_short_codes(self) -> None:
+        self.connection.execute(
+            'INSERT INTO parts ("LCSC Part", "Stock", "Manufacturer") VALUES (?, 0, ?)',
+            ("C123", "ACME"),
+        )
+        self.assertEqual(self.search_ids("C1,C123", stock=True), ["C1"])
+        self.assertEqual(self.search_ids("C123,C456", manufacturer="ACME"), ["C123"])
+        self.assertEqual(self.search_ids("C123,C456", manufacturer="Other"), [])
+
+    def test_id_list_is_not_truncated(self) -> None:
+        codes = [f"C{i}" for i in range(1000, 2001)]
+        self.connection.executemany(
+            'INSERT INTO parts ("LCSC Part") VALUES (?)', [(code,) for code in codes]
+        )
+        self.assertEqual(self.search_ids(",".join(codes)), codes)
+
+    def test_mixed_keywords_keep_full_text_search(self) -> None:
+        self.connection.execute(
+            'UPDATE parts SET "Description" = ?', ("C123 precision amplifier",)
+        )
+        self.assertEqual(self.search_ids("C123 precision"), ["C1"])
+
     def test_quotes_are_bound_and_escaped(self) -> None:
         query, values = build_parts_search_query(
             {

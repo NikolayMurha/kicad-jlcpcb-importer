@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Optional, Tuple
-import wx  # type: ignore
 
 from .easyedapro.importer import EasyedaProImporter
 from .kicad.importer import KicadImporter
@@ -17,7 +16,7 @@ class EasyedaImporter:
         self,
         project_path: Path | str,
         python_exe: str,
-        parent_window: Optional[wx.Window] = None,
+        parent_window: Optional[object] = None,
         scope: str = "project",
     ) -> None:
         self.project_path = Path(project_path)

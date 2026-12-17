@@ -1,0 +1,1 @@
+"""Standalone Qt Quick frontend."""
