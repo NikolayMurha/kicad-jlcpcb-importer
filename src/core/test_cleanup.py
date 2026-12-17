@@ -64,6 +64,55 @@ class CleanupTest(unittest.TestCase, ProjectTools):
         self.assertFalse(first.exists() or model.exists())
         self.assertTrue(manual.exists() and manual_model.exists())
 
+    def test_legacy_library_lock_and_shared_model(self):
+        self.review_unmarked = True
+        epc = self.root / "EPC"
+        footprints = epc / "KiFootprints"
+        footprints.mkdir(parents=True)
+        (self.project_path / "fp-lib-table").write_text(
+            '(fp_lib_table (lib (name "EPC")(type "KiCad")(uri "${KIPRJMOD}/libraries/EPC/KiFootprints")))')
+        legacy = footprints / "Legacy.kicad_mod"
+        legacy.write_text('(footprint "Legacy" (model "shared.step"))')
+        placed = footprints / "Used.kicad_mod"
+        placed.write_text('(footprint "Used")')
+        (self.project_path / "demo.kicad_pcb").write_text('(kicad_pcb (footprint "EPC:Used"))')
+        shared = self.root / "shared.step"
+        shared.touch()
+        unused = epc / "Ki3DModels" / "old.step"
+        unused.parent.mkdir()
+        unused.touch()
+        other = self.pretty / "Other.kicad_mod"
+        other.write_text('(footprint "Other")')
+        initial = self.scan_library()
+        self.assertCountEqual(initial["orphan_fps"], [legacy, other])
+        self.assertCountEqual(initial["orphan_models"], [shared, unused])
+        self.assertEqual(self.cleanup_library(legacy), self.cleanup_library(unused))
+        self.settings["cleanup_locks"] = [self.cleanup_library(legacy)]
+        locked = self.scan_library()
+        self.assertNotIn(str(footprints), locked["scan_fp_dirs"])
+        self.assertEqual(locked["orphan_fps"], [other])
+        self.assertEqual(locked["orphan_models"], [])
+        self.clean_library(initial)
+        self.assertFalse(other.exists())
+        self.assertTrue(all(p.exists() for p in (legacy, placed, unused, shared)))
+        self.settings["cleanup_locks"] = []
+        selected = {self.cleanup_key("orphan_fps", legacy)}
+        self.clean_library(self.selected_cleanup(self.scan_library(), selected))
+        self.assertFalse(legacy.exists())
+        self.assertTrue(all(p.exists() for p in (placed, unused, shared)))
+
+    def test_paired_library_lock(self):
+        self.review_unmarked = True
+        fp = self.pretty / "Legacy.kicad_mod"
+        fp.touch()
+        model = self.root / "Demo.3dshapes" / "old.step"
+        model.parent.mkdir()
+        model.touch()
+        self.settings["cleanup_locks"] = [self.cleanup_library(fp)]
+        stats = self.scan_library()
+        self.assertEqual(stats["orphan_fps"], [])
+        self.assertEqual(stats["orphan_models"], [])
+
     def test_selected_stale_entry_only(self):
         table = self.project_path / "sym-lib-table"
         table.write_text('(sym_lib_table ' + ''.join(

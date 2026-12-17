@@ -206,7 +206,7 @@ ApplicationWindow {
                 } else notify("No LCSC IDs found")
                 break
             case "Scan":
-                if (data.rows.length) cleanup.review(data)
+                if (data.rows.length || backend.cleanupLocks.length) cleanup.review(data)
                 else notify("Nothing to clean. See log for scan details.")
                 break
             case "Confirm rename": ask("Rename", "Rename existing library files?\n\n"+data.join("\n")); break
@@ -362,8 +362,9 @@ ApplicationWindow {
         flat: true
         text: caption
         display: win.general.hide_button_labels || win.width < 1130 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-        icon.source: "../../icons/" + glyph + ".png"
-        icon.width: 17; icon.height: 17
+        icon.source: "icons/" + glyph + ".svg"
+        icon.width: 20; icon.height: 20
+        icon.color: hovered || active ? palette.link : win.ink
         ToolTip.visible: hovered
         ToolTip.text: caption
     }
@@ -383,7 +384,7 @@ ApplicationWindow {
             Layout.leftMargin: 18; Layout.rightMargin: 12
             Layout.preferredHeight: 52
             spacing: 6
-            Image { source: "icons/chip.svg"; Layout.preferredWidth: 25; Layout.preferredHeight: 25 }
+            Image { source: "../../qt-plugin/chip_48.png"; Layout.preferredWidth: 25; Layout.preferredHeight: 25 }
             Label { text: "JLCPCB Importer"; font.pixelSize: 15; font.weight: Font.DemiBold }
             Rectangle {
                 Layout.leftMargin: 8; Layout.rightMargin: 8
@@ -419,9 +420,9 @@ ApplicationWindow {
                 HoverHandler { id: scopeHover }
             }
             Label { visible: !backend.online; text: "Offline"; color: secondary; rightPadding: 8 }
-            ActionButton { caption:"Update database"; glyph:"mdi-cloud-download-outline"; enabled:idle && backend.online
+            ActionButton { caption:"Update database"; glyph:"database-download"; enabled:idle && backend.online
                 onClicked: downloadDialog.open() }
-            ActionButton { caption:"Tools"; glyph:"mdi-tools"; enabled:idle; onClicked:tools.open()
+            ActionButton { caption:"Tools"; glyph:"tools"; enabled:idle; onClicked:tools.open()
                 Menu {
                     id: tools; y: parent.height
                     MenuItem { text:"Load BOM…"; onTriggered:bom.open() }
@@ -430,9 +431,9 @@ ApplicationWindow {
                     MenuItem { text:"Clean library…"; onTriggered:backend.action("Scan",{}) }
                 }
             }
-            ActionButton { caption:"Settings"; glyph:"mdi-cog-outline"; enabled:idle; onClicked:settings.edit() }
-            ActionButton { objectName:"logButton"; active:showLog; caption:"Log"; glyph:"mdi-console"; onClicked:showLog = !showLog }
-            ActionButton { caption:"Help"; glyph:"mdi-help-circle-outline"; onClicked: help.open() }
+            ActionButton { caption:"Settings"; glyph:"settings"; enabled:idle; onClicked:settings.edit() }
+            ActionButton { objectName:"logButton"; active:showLog; caption:"Log"; glyph:"terminal"; onClicked:showLog = !showLog }
+            ActionButton { caption:"Help"; glyph:"help"; onClicked: help.open() }
             Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 18; color: palette.mid }
             UiButton {
                 objectName: "inspectorButton"
@@ -562,7 +563,7 @@ ApplicationWindow {
             }
             UiButton { text:"Search"; onClicked:win.search() }
             UiButton { text:"Filters"; icon.source:"icons/filters.svg"; active:advanced; onClicked:{ advanced=!advanced;saveFilters() } }
-            ActionButton { caption:"Load BOM"; glyph:"file-import-outline"; enabled:idle; onClicked:bom.open() }
+            ActionButton { caption:"Load BOM"; glyph:"bom"; enabled:idle; onClicked:bom.open() }
         }
         RowLayout {
             visible:advanced; Layout.leftMargin:14; Layout.rightMargin:14; Layout.bottomMargin:10
@@ -838,7 +839,7 @@ ApplicationWindow {
                     }
                     Column {
                         visible: !rows.length; anchors.centerIn:parent; spacing:12
-                        Image { source:"icons/chip.svg"; width:44; height:44; anchors.horizontalCenter:parent.horizontalCenter }
+                        Image { source:"../../qt-plugin/chip_48.png"; width:44; height:44; anchors.horizontalCenter:parent.horizontalCenter }
                         Label { anchors.horizontalCenter:parent.horizontalCenter; text:keyword.length?"No matching parts":"Find a component";font.pixelSize:19;font.weight:Font.DemiBold }
                         Label { anchors.horizontalCenter:parent.horizontalCenter; text:keyword.length?"Adjust your search or filters":"Enter a keyword, paste LCSC IDs or load a BOM.";color:secondary }
                         UiButton { visible:!keyword.length;anchors.horizontalCenter:parent.horizontalCenter;text:"Try C1002";onClicked:{keyword.text="C1002";win.search()} }
@@ -979,14 +980,14 @@ ApplicationWindow {
                         spacing: 2
                         ActionButton {
                             objectName: "closeLog"
-                            caption: "Close log"; glyph: "mdi-close-color"
+                            caption: "Close log"; glyph: "close"
                             display: AbstractButton.IconOnly
                             height: 25
                             onClicked: win.showLog = false
                         }
                         ActionButton {
                             objectName: "clearLog"
-                            caption: "Clear log"; glyph: "mdi-trash-can-outline"
+                            caption: "Clear log"; glyph: "trash"
                             display: AbstractButton.IconOnly
                             height: 25
                             enabled: logArea.length > 0

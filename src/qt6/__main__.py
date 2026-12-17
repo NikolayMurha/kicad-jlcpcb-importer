@@ -70,7 +70,7 @@ def run_window(project, *, offline=False, name="JLCPCB Importer", coordinator=No
     QQuickStyle.setStyle("Fusion")
     app = QGuiApplication([sys.argv[0]])
     app.setApplicationName(name)
-    app.setWindowIcon(QIcon(str(Path(__file__).with_name("icons") / "chip.svg")))
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[2] / "qt-plugin" / "chip_48.png")))
     backend = Backend(project, offline)
     handler = ConsoleHandler(backend)
     logger = logging.getLogger()

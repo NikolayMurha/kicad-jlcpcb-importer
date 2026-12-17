@@ -1,11 +1,12 @@
-"""KiCad development plugin. Resolve the checkout even when installed via symlink."""
+"""Launch from a standalone package or a symlink to the development checkout."""
 
 import json
 from pathlib import Path
 import sys
 
 PLUGIN_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(PLUGIN_DIR.parent))
+SOURCE_ROOT = PLUGIN_DIR if (PLUGIN_DIR / "src").is_dir() else PLUGIN_DIR.parent
+sys.path.insert(0, str(SOURCE_ROOT))
 
 from src.core.kicad_ipc import KicadIpcProvider
 from src.core.single_instance import SingleInstanceCoordinator

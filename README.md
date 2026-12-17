@@ -17,6 +17,29 @@ installed while trying QT from this checkout.
 
 ## Use the QT plugin in KiCad 10
 
+### Install the beta ZIP
+
+Download the **JLCPCB-Importer-QT** ZIP from the
+[Qt beta release](https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/tag/qt6-2026.12.17-beta.1).
+Extract the included `kicad-jlcpcb-importer-QT` folder into the KiCad 10
+plugins directory for your platform.
+
+- macOS — `~/Documents/KiCad/10.0/plugins`
+- Linux — `~/.local/share/kicad/10.0/plugins`
+- Windows — `%APPDATA%\kicad\10.0\plugins`
+
+Check that `kicad-jlcpcb-importer-QT/plugin.json` sits directly under
+the plugins directory. If you already use the development symlink,
+keep only one copy of the Qt plugin. Classic can stay installed.
+
+Enable the IPC API in **Preferences → Preferences → Plugins** and restart
+KiCad. Allow it to install dependencies, open a board and select
+**Tools → External Plugins → JLCPCB Importer QT**. This beta shares
+project files with Classic. Back up the project before using cleanup
+and finish each import before switching between plugins.
+
+### Run from a development checkout
+
 1. Keep a checkout of this branch in a permanent location. The launcher in
    [qt-plugin](qt-plugin/) loads the application from the adjacent [src](src/)
    directory. Copying just the launcher folder leaves the application behind.
@@ -156,16 +179,22 @@ app cannot see an existing catalog, check which location each launch uses.
   action. Nothing is selected initially. Check only the items you want to
   remove. File deletion is permanent.
 
-![Cleanup review showing a locked LED footprint, its retained 3D model and six selected files](docs/qt6/cleanup.png)
+**Candidates** groups files by library. It includes unreferenced project
+footprints even if they were added manually or imported before the
+`JLCPCB Imported By` marker was introduced. Check the location before
+selecting a group of files.
 
-Click the **padlock** to protect an item from cleanup. Locks are saved
-immediately for this project, even if you cancel. Keeping a footprint also
-keeps its referenced models. The lock applies only to cleanup. It does not
-block re-import.
+Click the **padlock** beside a name to protect one item or an entire
+library. For example, locking `EPC` excludes the files under
+`libraries/EPC/` from future cleanup lists. A matching pair such as
+`Demo.pretty` and `Demo.3dshapes` shares a library lock.
 
-The importer adds a hidden `JLCPCB Imported By` property to new KiCad symbols
-and footprints. Cleanup skips unmarked footprints, including older imports.
-It checks 3D models separately for references in boards and retained footprints.
+Open **Locked** to review or remove locks. Unlocking a library rescans
+the project and clears the selection. Locks are saved immediately for
+this project, even if you cancel. They apply only to cleanup.
+The scanner still checks references from retained footprints and boards
+to protect 3D models used across libraries.
+
 In shared and system storage, cleanup only checks for stale library entries.
 
 ## Command line
@@ -199,8 +228,8 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Fusi
 
 The [current PCM workflow](.github/workflows/kicad-pcm.yml) packages the
 root [Classic manifest](plugin.json). The QT development launcher uses a
-[separate manifest](qt-plugin/plugin.json). A separate QT release pipeline
-has yet to be configured.
+[separate manifest](qt-plugin/plugin.json). Build the separate Qt ZIP from a clean checkout
+with `python3 PCM/create_qt_archive.py`.
 
 The [catalog builder](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/catalog)
 is shared by Classic and Qt. Both use the same daily database releases.

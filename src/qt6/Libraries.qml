@@ -35,8 +35,15 @@ UiDialog {
     }
     contentItem:ColumnLayout {
         RowLayout {
-            UiCombo {id:mode;model:["Symbols","Footprints"];enabled:panel.ready && panel.picker===-1;onActivated:panel.start()}
-            UiCombo {id:source;Layout.fillWidth:true;model:["All libraries"].concat(panel.sources[mode.currentIndex]||[])
+            UiCombo {
+                id: mode
+                model: ["Symbols", "Footprints"]
+                implicitContentWidthPolicy: ComboBox.WidestText
+                Layout.minimumWidth: Math.max(128, implicitWidth)
+                enabled: panel.ready && panel.picker === -1
+                onActivated: panel.start()
+            }
+            UiCombo {id:source;Layout.fillWidth:true;Layout.minimumWidth:0;model:["All libraries"].concat(panel.sources[mode.currentIndex]||[])
                 displayText:panel.custom||currentText;enabled:panel.ready;onActivated:panel.browse("")}
             UiButton {text:"Browse…";visible:panel.picker===-1;enabled:panel.ready;onClicked:mode.currentIndex?folder.open():file.open()}
         }

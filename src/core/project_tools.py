@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import os
 
 from .helpers import PLUGIN_PATH, sanitize_lib_name
 from .sym_lib_reader import imported_symbol_blocks, is_imported
@@ -334,8 +335,39 @@ class ProjectTools:
 
         return ids
 
+    # Only the Qt review dialog offers explicit selection of unmarked files.
+    review_unmarked = False
+
+    def cleanup_library(self, path, *, directory=False):
+        """Group nested libraries by project folder and pair Foo.pretty with Foo.3dshapes."""
+        from .lib_paths import resolve_lib_root
+
+        project = Path(self.project_path)
+        root, _ = resolve_lib_root(self.settings.get("general", {}), project)
+        path = Path(path)
+        if path.is_relative_to(root) and path != root:
+            relative = path.relative_to(root)
+            path = root / relative.parts[0] if directory or len(relative.parts) > 1 or path.suffix in (
+                ".pretty", ".kicad_sym", ".3dshapes"
+            ) else root
+        if path.suffix in (".pretty", ".kicad_sym", ".3dshapes"):
+            path = path.with_suffix("")
+        return self.cleanup_key("library", path)
+
     def scan_library(self) -> dict:
         """Collect stats without deleting anything. Returns result dict."""
+        locks = set(self.settings.get("cleanup_locks", []))
+        library_locks = {key for key in locks if key.startswith("library:")}
+
+        def excluded(path, *, directory=False):
+            return bool(library_locks) and self.cleanup_library(path, directory=directory) in library_locks
+
+        def walk_candidates(root):
+            for folder, dirs, files in os.walk(root):
+                folder = Path(folder)
+                dirs[:] = [d for d in dirs if not excluded(folder / d, directory=True) and not (folder / d).is_symlink()]
+                yield folder, dirs, files
+
         def _safe_resolve(path: Path) -> Path:
             try:
                 return path.resolve()
@@ -412,7 +444,7 @@ class ProjectTools:
                     if fields:
                         name, _, uri = fields
                         path = mgr._resolved_uri_path(uri, tbl_path.parent, project_path)
-                        if path is not None and not path.exists():
+                        if path is not None and not excluded(path) and not path.exists():
                             yield name, str(path)
 
             seen_sym: set = set()
@@ -462,6 +494,7 @@ class ProjectTools:
 
             managed_fp_roots = [Path(p) for p in (result.get("managed_fp_roots") or [])]
             fp_dirs_set: set[Path] = set()
+            aliases = set()
             skipped_external = 0
 
             # Read project/shared fp tables and keep only libs under managed roots.
@@ -477,7 +510,8 @@ class ProjectTools:
                     if lib_type not in ("KiCad", "KiCad_Fp"):
                         continue
                     p = Path(resolve_uri(uri, project_path, table_dir=fp_tbl.parent))
-                    if not p.is_dir():
+                    aliases.add(_name)
+                    if excluded(p, directory=True) or not p.is_dir():
                         continue
                     rp = _safe_resolve(p)
                     if not _is_within_any(rp, managed_fp_roots):
@@ -490,9 +524,8 @@ class ProjectTools:
                 rr = _safe_resolve(root)
                 if not rr.is_dir():
                     continue
-                for pretty in rr.rglob("*.pretty"):
-                    if pretty.is_dir() and not pretty.is_symlink():
-                        fp_dirs_set.add(_safe_resolve(pretty))
+                for folder, dirs, _ in walk_candidates(rr):
+                    fp_dirs_set.update(folder / d for d in dirs if d.endswith(".pretty"))
 
             project_fp_dirs = sorted(fp_dirs_set)
             result["scan_fp_dirs"] = [p.as_posix() for p in project_fp_dirs]
@@ -505,7 +538,7 @@ class ProjectTools:
             # even if the symbol library definition no longer references them
             # (e.g. after reimport changed the symbol's footprint property).
             try:
-                lib_aliases: set[str] = set()
+                lib_aliases = aliases
                 for fp_dir in project_fp_dirs:
                     stem = fp_dir.name
                     lib_aliases.add(stem[:-len(".pretty")] if stem.endswith(".pretty") else stem)
@@ -544,10 +577,12 @@ class ProjectTools:
                 pass
 
             for fp_dir in project_fp_dirs:
+                if excluded(fp_dir, directory=True):
+                    continue
                 for mod in fp_dir.glob("*.kicad_mod"):
                     if mod.stem in sym_fps or mod.is_symlink() or not _is_within_any(mod, managed_fp_roots):
                         continue
-                    if is_imported(mod.read_text(encoding="utf-8")):
+                    if self.review_unmarked or is_imported(mod.read_text(encoding="utf-8")):
                         result["orphan_fps"].append(mod)
         except Exception as exc:
             result["errors"].append(f"footprint scan: {exc}")
@@ -589,25 +624,12 @@ class ProjectTools:
                             pass
             except Exception:
                 pass
-            # Search for 3D model files only in managed model directories.
-            model_search_dirs: set[Path] = set()
-            for fp_dir in project_fp_dirs:
-                parent = fp_dir.parent
-                for candidate in (
-                    parent / "3dmodels",
-                    parent / "EASYEDA_MODELS",
-                    parent / f"{fp_dir.stem}.3dshapes",
-                ):
-                    if candidate.is_dir() and _is_within_any(candidate, managed_model_roots):
-                        model_search_dirs.add(_safe_resolve(candidate))
             for root in managed_model_roots:
-                rr = _safe_resolve(root)
-                if rr.is_dir():
-                    model_search_dirs.add(rr)
-            for search_dir in model_search_dirs:
-                for model_file in search_dir.rglob("*"):
-                    if not model_file.is_symlink() and model_file.suffix.lower() in model_extensions:
-                        if model_file.name.lower() not in referenced_models:
+                for folder, _, files in walk_candidates(root):
+                    for name in files:
+                        model_file = folder / name
+                        if (model_file.suffix.lower() in model_extensions and not model_file.is_symlink()
+                                and name.lower() not in referenced_models and not excluded(model_file)):
                             result["orphan_models"].append(model_file)
         except Exception as exc:
             result["errors"].append(f"3D model scan: {exc}")
@@ -647,7 +669,8 @@ class ProjectTools:
             filtered[group] = []
             for item in stats[group]:
                 key = self.cleanup_key(group, item)
-                if key not in locked and (selected is None or key in selected):
+                path = item[1] if group.startswith("stale_") else item
+                if key not in locked and self.cleanup_library(path) not in locked and (selected is None or key in selected):
                     filtered[group].append(item)
         deleting = set(filtered["orphan_fps"])
         filtered["orphan_models"] = [
@@ -728,7 +751,7 @@ class ProjectTools:
                 )
                 continue
             try:
-                if mod.is_symlink() or not is_imported(mod.read_text(encoding="utf-8")):
+                if mod.is_symlink() or (not self.review_unmarked and not is_imported(mod.read_text(encoding="utf-8"))):
                     skipped_fp += 1
                     continue
                 mod.unlink()

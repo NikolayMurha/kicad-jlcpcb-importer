@@ -15,8 +15,21 @@ UiDialog {
     readonly property var locks: bridge?.options.cleanup_locks || []
     readonly property var locked: new Set(locks)
     property var wanted: ({})
-    readonly property var available: scan.rows.filter(r => !locked.has(r.key) &&
-        r.dependencies.every(key => !locked.has(key)))
+    property bool showLocks: false
+    readonly property var protectedRows: bridge?.cleanupLocks || []
+    readonly property var candidates: {
+        const groups = new Map()
+        for (const row of scan.rows) {
+            if (locked.has(row.key) || locked.has(row.libraryKey)) continue
+            if (!groups.has(row.libraryKey)) groups.set(row.libraryKey, [])
+            groups.get(row.libraryKey).push(row)
+        }
+        const result = []
+        groups.forEach(group => { for (const row of group) result.push(row) })
+        return result
+    }
+    readonly property var keys: new Set(candidates.map(r => r.key))
+    readonly property var available: candidates.filter(r => r.dependencies.every(key => keys.has(key)))
     readonly property var selected: available.filter(r => wanted[r.key] &&
         r.dependencies.every(key => wanted[key])).map(r => r.key)
     readonly property var chosen: new Set(selected)
@@ -24,10 +37,18 @@ UiDialog {
     readonly property int entries: selected.length - files
 
     function toggleLock(key) {
+        const unlockLibrary = locked.has(key) && key.startsWith("library:")
         const next = locked.has(key) ? locks.filter(k => k !== key) : locks.concat(key)
         if (bridge.save({cleanup_locks: next})) {
-            wanted[key] = false
-            wantedChanged()
+            const remaining = Object.assign({}, wanted)
+            for (const row of scan.rows) {
+                if (row.key === key || row.libraryKey === key) delete remaining[row.key]
+            }
+            wanted = remaining
+            if (unlockLibrary) {
+                close()
+                bridge.action("Scan", {})
+            } else if (!protectedRows.length) showLocks = false
         }
     }
     function selectAll(enabled) {
@@ -40,6 +61,7 @@ UiDialog {
     function review(data) {
         wanted = {}
         scan = data
+        showLocks = !candidates.length && protectedRows.length > 0
         open()
         list.positionViewAtBeginning()
     }
@@ -62,11 +84,12 @@ UiDialog {
         readonly property bool retained: !!item && item.dependencies.some(key => !panel.chosen.has(key))
         spacing: 10
         anchors.fill: parent
-        anchors.leftMargin: 14
+        anchors.leftMargin: panel.showLocks ? 14 : 34
         anchors.rightMargin: 20
         UiCheck {
             objectName: line.item ? "choose-" + line.item.name : "chooseAll"
             Layout.preferredWidth: 24
+            visible: !panel.showLocks
             enabled: line.item ? !line.protectedItem && !line.retained : panel.available.length > 0
             checked: line.item ? panel.chosen.has(line.item.key)
                                : panel.selected.length > 0 && panel.selected.length === panel.available.length
@@ -79,10 +102,15 @@ UiDialog {
                 }
             }
         }
+        Cell {
+            Layout.preferredWidth: 114
+            heading: !line.item
+            text: line.item?.kind ?? "Type"
+        }
         ToolButton {
             objectName: line.item ? "lock-" + line.item.name : "lockHeader"
             Layout.preferredWidth: 28
-            enabled: !!line.item
+            visible: !!line.item
             icon.source: !line.item || line.protectedItem ? "icons/lock.svg" : "icons/unlock.svg"
             icon.width: 16; icon.height: 16
             icon.color: line.protectedItem ? palette.link : palette.placeholderText
@@ -92,12 +120,8 @@ UiDialog {
             onClicked: panel.toggleLock(line.item.key)
         }
         Cell {
-            Layout.preferredWidth: 114
-            heading: !line.item
-            text: line.item?.kind ?? "Type"
-        }
-        Cell {
-            Layout.preferredWidth: line.width * 0.24
+            Layout.preferredWidth: line.width * 0.24 + (line.item ? 0 : 38)
+            leftPadding: line.item ? 0 : 38
             heading: !line.item
             font.weight: Font.DemiBold
             text: line.item?.name ?? "Name"
@@ -129,10 +153,27 @@ UiDialog {
 
     contentItem: ColumnLayout {
         spacing: 12
+        RowLayout {
+            spacing: 8
+            UiButton {
+                objectName: "cleanupCandidates"
+                text: "Candidates (" + panel.candidates.length + ")"
+                active: !panel.showLocks
+                onClicked: panel.showLocks = false
+            }
+            UiButton {
+                objectName: "cleanupLocked"
+                text: "Locked (" + panel.protectedRows.length + ")"
+                icon.source: "icons/lock.svg"
+                active: panel.showLocks
+                onClicked: panel.showLocks = true
+            }
+        }
         Label {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: !panel.selected.length ? "Select items to remove. Only footprints marked by JLCPCB Importer are listed." : [
+            text: panel.showLocks ? "Unlock an item to allow cleanup. Unlocking a library rescans the project and resets the selection."
+                : !panel.selected.length ? "Review unused files, including older imports and manually added parts. Lock a library to exclude it from cleanup." : [
                 panel.files ? "Permanently delete " + panel.files + " unreferenced file" + (panel.files === 1 ? "." : "s.") : "",
                 panel.entries ? "Remove " + panel.entries + " stale library " + (panel.entries === 1 ? "entry." : "entries.") : ""
             ].filter(Boolean).join("  ")
@@ -161,19 +202,60 @@ UiDialog {
                 objectName: "cleanupRows"
                 anchors { top: header.bottom; bottom: parent.bottom; left: header.left; right: header.right; bottomMargin: 6 }
                 clip: true
-                model: panel.scan.rows
+                model: panel.showLocks ? panel.protectedRows : panel.candidates
+                Label {
+                    anchors.centerIn: parent
+                    visible: list.count === 0
+                    color: palette.placeholderText
+                    text: panel.showLocks ? "No locked items" : "No remaining candidates"
+                }
                 ScrollBar.vertical: ScrollBar {}
-                delegate: Rectangle {
+                delegate: Column {
+                    id: row
                     required property var modelData
                     required property int index
                     width: list.width
-                    height: 50
-                    color: hover.hovered ? palette.alternateBase : index % 2 ? "transparent" : palette.window
-                    TableLine { item: parent.modelData }
-                    HoverHandler { id: hover }
-                    ToolTip.visible: hover.hovered
-                    ToolTip.delay: 450
-                    ToolTip.text: modelData.path
+                    Rectangle {
+                        visible: !panel.showLocks && (row.index === 0 ||
+                            panel.candidates[row.index - 1]?.libraryKey !== row.modelData.libraryKey)
+                        width: parent.width
+                        height: 40
+                        color: palette.alternateBase
+                        RowLayout {
+                            anchors { fill: parent; leftMargin: 16; rightMargin: 16 }
+                            spacing: 6
+                            Cell {
+                                objectName: "libraryHeading"
+                                text: "Library: " + (row.modelData.library || "")
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                Layout.maximumWidth: list.width - 80
+                            }
+                            ToolButton {
+                                objectName: "lockLibrary-" + row.modelData.library
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+                                icon.source: "icons/unlock.svg"
+                                icon.width: 16; icon.height: 16
+                                icon.color: palette.link
+                                Accessible.name: "Exclude " + row.modelData.library + " from cleanup"
+                                ToolTip.visible: hovered
+                                ToolTip.text: Accessible.name
+                                onClicked: panel.toggleLock(row.modelData.libraryKey)
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                    }
+                    Rectangle {
+                        width: parent.width
+                        height: 50
+                        color: hover.hovered ? palette.alternateBase : row.index % 2 ? "transparent" : palette.window
+                        TableLine { item: row.modelData }
+                        HoverHandler { id: hover }
+                        ToolTip.visible: hover.hovered
+                        ToolTip.delay: 450
+                        ToolTip.text: row.modelData.path
+                    }
                 }
             }
         }
@@ -189,7 +271,7 @@ UiDialog {
             objectName: "confirmCleanup"
             primary: true
             palette.highlight: "#bd3545"
-            enabled: panel.selected.length > 0
+            enabled: !panel.showLocks && panel.selected.length > 0
             text: "Clean library (" + panel.selected.length + ")"
             onClicked: panel.accept()
         }

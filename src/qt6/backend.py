@@ -84,6 +84,7 @@ class Browser(LibraryBrowser):
 
 
 class Backend(QObject, ProjectTools):
+    review_unmarked = True
     result = Signal(str, "QVariant")
     message = Signal(str)
     progress = Signal(float)
@@ -196,6 +197,26 @@ class Backend(QObject, ProjectTools):
     @Property("QVariantMap", notify=settingsChanged)
     def options(self):
         return self.settings
+
+    @Property("QVariantList", notify=settingsChanged)
+    def cleanupLocks(self):
+        # Decode persistent keys even when the locked file is no longer a candidate.
+        kinds = {"library": "Library", "orphan_fps": "Footprint", "orphan_models": "3D model",
+                 "stale_sym_libs": "Symbol library", "stale_fp_libs": "Footprint library"}
+        rows = []
+        for key in self.settings.get("cleanup_locks", []):
+            group, _, tail = key.partition(":")
+            length, _, value = tail.partition(":")
+            if group not in kinds or not length.isdecimal():
+                continue
+            size = int(length)
+            path = Path(value[size + 1:])
+            library = group == "library"
+            rows.append(dict(key=key, kind=kinds[group], name=value[:size] or path.name,
+                             location=str(path if library else path.parent), path=str(self.project_path / path),
+                             reason="Excluded from cleanup scans." if library else "Protected from deletion.",
+                             dependencies=[], isFile=False, isLibrary=library))
+        return sorted(rows, key=lambda r: (not r["isLibrary"], r["location"], r["name"]))
 
     def log(self, text):
         self.message.emit(str(text).rstrip())
@@ -365,7 +386,9 @@ class Backend(QObject, ProjectTools):
                 if location.is_relative_to(self.project_path):
                     location = location.relative_to(self.project_path)
                 users = stats.get("model_users", {}).get(path.name.lower(), []) if group == "orphan_models" else []
-                rows.append(dict(key=key, dependencies=[self.cleanup_key("orphan_fps", fp) for fp in users],
+                library = self.cleanup_library(path)
+                rows.append(dict(key=key, libraryKey=library, library=Path(library.split(":", 3)[3]).name,
+                                 dependencies=[self.cleanup_key("orphan_fps", fp) for fp in users],
                                  kind=kind, name=name, location=str(location),
                                  path=str(path), isFile=is_file, reason=reason))
 
