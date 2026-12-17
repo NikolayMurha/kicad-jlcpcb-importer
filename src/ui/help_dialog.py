@@ -26,21 +26,6 @@ def create_help_dialog(parent):
         label.Wrap(panel.FromDIP(490))
         panel.GetSizer().Add(label, 0, wx.LEFT | wx.RIGHT | wx.TOP, 14)
 
-    start = page("Quick start")
-    paragraph(start, "Search the parts catalog", True)
-    paragraph(start, "Enter a keyword and press Enter or click Search. The keyword field searches "
-              "LCSC part numbers, descriptions, manufacturer part numbers, packages and manufacturers.")
-    paragraph(start, "Use % as a wildcard. DS24% matches DS2411, and %QFP% matches LQFP-64 and TQFP-32. "
-              "The keyword field adds wildcards at both ends automatically.")
-    paragraph(start, "The table shows up to 1,000 results.")
-    history = page("Version history")
-    paragraph(history, "2026.12.20", True)
-    paragraph(history, "Added tabbed Help, a link to UNITED24 and the Territorial Use License 1.0.")
-    paragraph(history, "2026.12.19", True)
-    paragraph(history, "Added a one-time invitation to try the separate Qt 6 beta.")
-    paragraph(history, "2026.12.18", True)
-    paragraph(history, "Fixed read-only combo box hints on Windows and documented KiCad IPC setup.")
-
     about = page("About")
     version = (PLUGIN_PATH / "VERSION").read_text(encoding="utf-8").strip()
     paragraph(about, f"JLCPCB Importer Classic   ·   {version}", True)
@@ -60,6 +45,21 @@ def create_help_dialog(parent):
     for name, url in (("Donate via UNITED24", "https://u24.gov.ua/donate/"),
                       ("GitHub repository", "https://github.com/NikolayMurha/kicad-jlcpcb-importer")):
         about.GetSizer().Add(wx.adv.HyperlinkCtrl(about, wx.ID_ANY, name, url), 0, wx.LEFT | wx.TOP, 14)
+
+    start = page("Quick start")
+    paragraph(start, "Search the parts catalog", True)
+    paragraph(start, "Enter a keyword and press Enter or click Search. The keyword field searches "
+              "LCSC part numbers, descriptions, manufacturer part numbers, packages and manufacturers.")
+    paragraph(start, "Use % as a wildcard. DS24% matches DS2411, and %QFP% matches LQFP-64 and TQFP-32. "
+              "The keyword field adds wildcards at both ends automatically.")
+    paragraph(start, "The table shows up to 1,000 results.")
+    history = page("Version history")
+    paragraph(history, "2026.12.20", True)
+    paragraph(history, "Added tabbed Help, a link to UNITED24 and the Territorial Use License 1.0.")
+    paragraph(history, "2026.12.19", True)
+    paragraph(history, "Added a one-time invitation to try the separate Qt 6 beta.")
+    paragraph(history, "2026.12.18", True)
+    paragraph(history, "Fixed read-only combo box hints on Windows and documented KiCad IPC setup.")
 
     license_page = page("License")
     terms = (PLUGIN_PATH / "LICENCE.md").read_text(encoding="utf-8")
