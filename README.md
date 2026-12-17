@@ -259,3 +259,8 @@ For example on Windows PowerShell:
 If using PyCharm or JetBrains IDEs, set the interpreter to KiCad's python, `{Kicad python}` and under 'run configuration' select Python.
 
 Select `__main__.py` as the script path.
+
+## Parts database
+
+The [catalog builder](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/catalog)
+is shared by Classic and Qt. Both use the same daily database releases.

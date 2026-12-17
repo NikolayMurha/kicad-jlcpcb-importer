@@ -18,6 +18,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      builder_sha: ${{ steps.builder.outputs.commit }}
       previous_id: ${{ steps.cache.outputs.previous_id }}
       metadata: ${{ steps.build.outputs.metadata }}
     steps:
@@ -38,8 +39,19 @@ jobs:
           sudo rm -rf /opt/ghc
           sudo rm -rf "/usr/local/share/boost"
           sudo rm -rf "$AGENT_TOOLSDIRECTORY"
-      - name: Checkout
+      - name: Check out catalog builder
+        id: builder
         uses: actions/checkout@v4
+        with:
+          ref: refs/heads/catalog
+          persist-credentials: false
+      - name: Check out plugin client for compatibility tests
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: client
+          sparse-checkout: src
+          persist-credentials: false
       - name: Show versions
         run: |
           sqlite3 --version
@@ -58,6 +70,8 @@ jobs:
           [[ "$previous" =~ ^[0-9]+$ ]]
           echo "previous_id=$previous" >> "$GITHUB_OUTPUT"
       - name: Test the database builder
+        env:
+          PYTHONPATH: ${{ github.workspace }}/client
         run: CATALOG_PROGRESS=0 python3 -m unittest discover -s db_build/tests
       - name: Download and extract the upstream jlcparts catalog
         run: python3 db_build/jlcparts_db_convert.py --fetch-parts-db --skip-generate
@@ -121,7 +135,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     if: github.ref == 'refs/heads/main'
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out the exact builder used for this run
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build_and_update.outputs.builder_sha }}
       - uses: actions/download-artifact@v4
         with:
           name: full-database
