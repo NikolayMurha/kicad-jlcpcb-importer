@@ -8,7 +8,7 @@ import wx
 from ..core.plugin_paths import get_plugin_settings_path
 
 
-BETA_URL = "https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/tag/qt6-2026.12.17-beta.1"
+BETA_URL = "https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/tag/qt6-2026.12.18-beta.2"
 
 
 def show_qt_invitation(parent):

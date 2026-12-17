@@ -16,6 +16,11 @@ Thanks and credit to the original project that inspired this work:
 - Python-level CI runs on all three platforms. KiCad GUI/runtime behavior is
   validated separately because KiCad is not installed in CI.
 
+## 🇺🇦 Stand with Ukraine
+
+We condemn Russia’s invasion of Ukraine and support Ukraine’s sovereignty
+and territorial integrity. You can support Ukraine through [UNITED24](https://u24.gov.ua/donate/).
+
 ## What it does
 
 - Search the LCSC/JLCPCB catalog
@@ -264,3 +269,10 @@ Select `__main__.py` as the script path.
 
 The [catalog builder](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/catalog)
 is shared by Classic and Qt. Both use the same daily database releases.
+
+## License
+
+The [Territorial Use License 1.0](LICENCE.md) is based on MIT with a territorial
+restriction. Use is prohibited in Russia, Belarus, North Korea and Iran,
+regardless of citizenship. See the license for the full terms.
+Earlier releases retain their original terms.

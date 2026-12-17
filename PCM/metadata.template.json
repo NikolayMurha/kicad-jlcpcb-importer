@@ -1,8 +1,8 @@
 {
-    "$schema": "https://go.kicad.org/pcm/schemas/v1",
+    "$schema": "https://go.kicad.org/pcm/schemas/v2",
     "name": "KiCad JLCPCB Importer",
     "description": "Search LCSC/JLCPCB parts and import via the built-in EasyEDA Pro backend",
-    "description_full": "Linux, macOS, and Windows IPC API plugin for searching the LCSC/JLCPCB catalog and importing symbols, footprints, and 3D models. Requires KiCad 10 or newer.",
+    "description_full": "Linux, macOS, and Windows IPC API plugin for searching the LCSC/JLCPCB catalog and importing symbols, footprints, and 3D models. Requires KiCad 10 or newer.\n\n🇺🇦 We condemn Russia’s invasion of Ukraine. You can support Ukraine through UNITED24.\n\nUse is prohibited in Russia, Belarus, North Korea and Iran.",
     "identifier": "com.github.nikolaymurha.kicad-jlcpcb-importer",
     "type": "plugin",
     "author": {
@@ -17,9 +17,11 @@
             "github": "NikolayMurha"
         }
     },
-    "license": "WTFPL",
+    "license": "Territorial Use License 1.0",
     "resources": {
-        "homepage": "https://github.com/NikolayMurha/kicad-jlcpcb-importer"
+        "homepage": "https://github.com/NikolayMurha/kicad-jlcpcb-importer",
+        "license": "https://github.com/NikolayMurha/kicad-jlcpcb-importer/blob/main/LICENCE.md",
+        "UNITED24": "https://u24.gov.ua/donate/"
     },
     "versions": [{
         "version": "VERSION_HERE",

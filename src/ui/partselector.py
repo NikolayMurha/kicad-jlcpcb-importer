@@ -1205,22 +1205,11 @@ class PartSelectorDialog(wx.Dialog):
             webbrowser.open(url)
 
     def help(self, *_):
-        """Show message box with help instructions."""
-        title = "Help"
-        text = """
-        Use % as wildcard selector. \n
-        For example DS24% will match DS2411\n
-        %QFP% wil match LQFP-64 as well as TQFP-32\n
-        The keyword search box is automatically post- and prefixed with wildcard operators.
-        The others are not by default.\n
-        The keyword search field is applied to "LCSC Part", "Description", "MFR.Part",
-        "Package" and "Manufacturer".\n
-        Click the Search button or press Enter in a search field to update results.\n
-        The results are limited to 1000.
-        """
-        wx.MessageBox(text, title, style=wx.ICON_INFORMATION)
+        from .help_dialog import create_help_dialog
 
-        
+        with create_help_dialog(self) as dialog:
+            dialog.ShowModal()
+
     # ---------------------- Thumbnails (lazy loading) ----------------------
     def _on_table_viewport_changed(self, evt):
         # Allow the event to propagate so scrolling still works

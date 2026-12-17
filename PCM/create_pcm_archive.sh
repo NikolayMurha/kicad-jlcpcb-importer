@@ -35,7 +35,7 @@ mkdir -p "$PLUGIN_ROOT"
 mkdir -p "$RESOURCE_ROOT"
 
 echo "Copy files to destination"
-cp VERSION "$PLUGIN_ROOT"
+cp VERSION LICENCE.md "$PLUGIN_ROOT"
 cp ./*.py "$PLUGIN_ROOT"
 cp plugin.json "$PLUGIN_ROOT/plugin.json"
 cp requirements.txt "$PLUGIN_ROOT"
