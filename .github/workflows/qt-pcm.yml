@@ -1,0 +1,40 @@
+name: Qt PCM packaging
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing Qt release tag
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  package:
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'qt6-')
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Package the standalone Qt release for PCM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^qt6-[0-9]{4}\.[0-9]{2}\.[0-9]{2}(-beta\.[0-9]+)?$ ]]
+          gh release download "$TAG" --pattern "JLCPCB-Importer-QT-${TAG#qt6-}.zip"
+          python3 PCM/package_qt.py "$TAG"
+          gh release upload "$TAG" "KiCAD-PCM-QT-${TAG#qt6-}.zip"
+      - name: Update the Qt entry in the PCM repository
+        env:
+          GH_TOKEN: ${{ secrets.PERSONAL_TOKEN }}
+        run: |
+          gh workflow run rebuild.yml -R NikolayMurha/kicad-repository --ref main \
+            -f VERSION="$TAG" -f DOWNLOAD_SHA256="$DOWNLOAD_SHA256" \
+            -f DOWNLOAD_SIZE="$DOWNLOAD_SIZE" -f DOWNLOAD_URL="$DOWNLOAD_URL" \
+            -f INSTALL_SIZE="$INSTALL_SIZE"

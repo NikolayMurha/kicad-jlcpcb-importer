@@ -1,0 +1,25 @@
+{
+    "$schema": "https://go.kicad.org/pcm/schemas/v1",
+    "name": "KiCad JLCPCB Importer Qt 6 (Beta)",
+    "description": "Search and import LCSC parts with the Qt 6 interface. Separate beta plugin.",
+    "description_full": "Qt 6 beta for KiCad 10. Install alongside Classic. Includes photo galleries, batch import and library cleanup. Both plugins share project files. Back up your project before using cleanup.",
+    "identifier": "com.github.nikolaymurha.kicad-jlcpcb-importer-qt",
+    "type": "plugin",
+    "author": {
+        "name": "NikolayMurha",
+        "contact": {
+            "github": "NikolayMurha"
+        }
+    },
+    "maintainer": {
+        "name": "NikolayMurha",
+        "contact": {
+            "github": "NikolayMurha"
+        }
+    },
+    "license": "WTFPL",
+    "resources": {
+        "homepage": "https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/qt6"
+    },
+    "versions": []
+}
