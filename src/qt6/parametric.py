@@ -1,4 +1,4 @@
-"""Lazy, local attribute index for one catalog category at a time."""
+"""Read embedded attribute indexes, building a local fallback for older catalogs."""
 
 from array import array
 from collections import Counter
@@ -131,6 +131,11 @@ class CategoryIndex:
             return
         self.key = None
         self.columns = {}
+        with catalog.connect() as db:
+            db.set_progress_handler(cancel.is_set, 5000)
+            if self._embedded(db, category, subcategory, cancel):
+                self.key = key
+                return
         path = self.folder / (key + ".sqlite3")
         if path.exists():
             try:
@@ -151,6 +156,72 @@ class CategoryIndex:
         except (OSError, sqlite3.Error):
             pass  # An unwritable cache still allows searches in this session.
         self.key = key
+
+    def _embedded(self, db, category, subcategory, cancel):
+        """Load the optional SQL index in batches instead of parsing each part's JSON."""
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='build_meta'").fetchone():
+            return False
+        version = db.execute("SELECT value FROM build_meta WHERE key='parametric_schema'").fetchone()
+        if version != ("1",):
+            return False
+
+        categories = db.execute("""SELECT id, part_count FROM attribute_categories
+            WHERE category=? AND (?='' OR subcategory=?) ORDER BY id""",
+            (category, subcategory, subcategory)).fetchall()
+        if not categories:
+            return False
+
+        # Bulk reads keep the Python/SQLite boundary proportional to the number
+        # of distinct values. All four vectors use the same input row order.
+        chunks = []
+        for cid, count in categories:
+            check(cancel)
+            row = db.execute("""SELECT group_concat(part_id), group_concat(code),
+                    group_concat(stock), group_concat(kind)
+                FROM (SELECT * FROM category_parts WHERE category_id=? ORDER BY part_id)""", (cid,)).fetchone()
+            chunk = [np.fromstring(text or "", dtype=dtype, sep=",")
+                     for text, dtype in zip(row, (np.int64, np.int64, np.int64, np.uint8))]
+            if any(len(v) != count for v in chunk):
+                raise ValueError("Incomplete category index")
+            chunks.append(chunk)
+        ids, codes, stocks, types = (np.concatenate(items) for items in zip(*chunks))
+        if len(chunks) > 1:
+            order = np.argsort(ids)
+            ids, codes, stocks, types = (v[order] for v in (ids, codes, stocks, types))
+        self.base = dict(ids=ids, codes=codes, stocks=stocks, types=types)
+
+        # A parent category can contain identical labels in multiple children.
+        # Assign one code per label across all those children.
+        # Dense rowids allow a direct lookup when its memory cost stays bounded.
+        lookup = None
+        if len(ids) and ids[0] >= 0 and ids[-1] < min(len(ids) * 16, 8_000_000):
+            lookup = np.full(ids[-1] + 1, -1, dtype=np.int32)
+            lookup[ids] = np.arange(len(ids), dtype=np.int32)
+        columns = {}
+        for cid, _ in categories:
+            rows = db.execute("""SELECT a.name, v.label, v.part_count,
+                    (SELECT group_concat(part_id) FROM attribute_index WHERE value_id=v.id)
+                FROM attributes a JOIN attribute_values v ON v.attribute_id=a.id
+                WHERE a.category_id=?""", (cid,))
+            for name, label, count, raw in rows:
+                check(cancel)
+                row_ids = np.fromstring(raw or "", dtype=np.int64, sep=",")
+                if lookup is not None and len(row_ids) and row_ids.min() >= 0 and row_ids.max() < len(lookup):
+                    positions = lookup[row_ids]
+                    valid = positions.min() >= 0
+                else:
+                    positions = np.searchsorted(ids, row_ids)
+                    valid = not np.any(positions >= len(ids)) and np.array_equal(ids[positions], row_ids)
+                if len(positions) != count or not valid:
+                    raise ValueError("Invalid attribute index")
+                labels, blocks = columns.setdefault(name, ({}, []))
+                pairs = np.empty(2 * count, dtype=np.uint32)
+                pairs[::2] = positions
+                pairs[1::2] = labels.setdefault(label, len(labels))
+                blocks.append(pairs)
+        for name, (labels, blocks) in columns.items():
+            self.columns[name] = Column(list(labels), np.concatenate(blocks))
+        return True
 
     def _build(self, db, category, subcategory, cancel, report):
         # MATCH narrows down the FTS candidates. Equality excludes overlapping category names.

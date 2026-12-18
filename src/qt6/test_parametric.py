@@ -114,6 +114,39 @@ class ParametricTest(unittest.TestCase):
         self.assertTrue(second.exists())
         self.assertEqual(other.read_bytes(), b"untouched")
 
+    def test_embedded_index_without_local_cache(self):
+        with closing(sqlite3.connect(self.catalog.path)) as db, db:
+            db.executescript("""
+                CREATE TABLE build_meta(key TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO build_meta VALUES ('parametric_schema', '1');
+                CREATE TABLE attribute_categories(id, category, subcategory, part_count);
+                INSERT INTO attribute_categories VALUES (1, 'Passives', 'Resistors', 4),
+                                                       (2, 'Passives', 'Resistors - arrays', 1);
+                CREATE TABLE category_parts(category_id, part_id, code, stock, kind);
+                INSERT INTO category_parts
+                    SELECT CASE WHEN [Second Category]='Resistors' THEN 1 ELSE 2 END,
+                    rowid, substr([LCSC Part], 2), Stock, CASE WHEN [Library Type]='Basic' THEN 1 ELSE 2 END
+                    FROM parts;
+                CREATE TABLE attributes(id, category_id, name);
+                INSERT INTO attributes VALUES (1,1,'Package'),(2,2,'Package');
+                CREATE TABLE attribute_values(id, attribute_id, label, part_count);
+                INSERT INTO attribute_values VALUES (1,1,'0402',2),(2,1,'0603',1),(3,1,'0805',1),(4,2,'0402',1);
+                CREATE TABLE attribute_index(value_id, part_id);
+                INSERT INTO attribute_index VALUES (1,1),(2,2),(1,3),(3,4),(4,5);
+            """)
+        spec = {"Package": {"values": ["0402"]}}
+        with patch.object(self.index, "_build", side_effect=AssertionError):
+            self.assertEqual(self.run_query(facets=spec)["total"], 2)
+            result = self.run_query(subcategory="", facets=spec, stock=True, sort="Stock", direction="DESC")
+            self.assertEqual([row["code"] for row in result["rows"]], ["C1004", "C1002"])
+            col, counts = result["_counts"]["Package"]
+            self.assertEqual(dict(col.options(counts)), {"0402": 2, "0603": 1, "0805": 1})
+            self.assertFalse(self.index.folder.exists())
+        with closing(sqlite3.connect(self.catalog.path)) as db, db:
+            db.execute("UPDATE build_meta SET value='2'")
+        self.assertEqual(self.run_query(facets=spec)["total"], 2)
+        self.assertTrue(self.index.folder.exists())
+
     def test_filter_applied_before_limit(self):
         with closing(sqlite3.connect(self.catalog.path)) as db, db:
             db.executemany("""INSERT INTO parts ("LCSC Part", "First Category", "Second Category", Attributes)

@@ -146,9 +146,11 @@ check `0402` and `0603`, then click **Apply**. Select **Resistance** and enter
   or `100nF`. Composite values such as `3V~30V` are available as exact choices.
 - Click a filter chip to remove it. **Clear filters** resets the attributes for
   the current category. Choices are remembered per project and category.
-- The first visit builds a local index for that category. Large categories may
-  take several seconds. Updating the catalog invalidates the index. Filtering
-  and sorting cover the entire category before the table displays up to 1,000 rows.
+- When the database includes a compatible attribute index, Qt reads it directly.
+  Older catalogs build a local index on the first visit to each category. Large
+  categories may take several seconds. Updating the catalog invalidates this cache.
+  Filtering and sorting cover the entire category before the table displays up
+  to 1,000 rows.
 
 ![Light theme with filters open and three checked components ready for batch import](docs/qt6/batch.png)
 
