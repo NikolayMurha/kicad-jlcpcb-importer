@@ -41,10 +41,10 @@ class Catalog:
         suffix = " · Update recommended" if stale_install_date(str(self.path)) else ""
         return dict(label=f"{count or 0:,} parts · {date or '—'}{suffix}", categories=categories)
 
-    def search(self, params, cancelled=None, *, quotes=()):
+    def search(self, params, cancelled=None, *, quotes=(), row_ids=None):
         query, args = build_parts_search_query(
             params, params.get("sort", SEARCH_COLUMNS[0]), params.get("direction", "ASC"),
-            include_datasheet=True, use_quotes=bool(quotes),
+            include_datasheet=True, use_quotes=bool(quotes), row_ids=row_ids,
         )
         if not query:
             return []

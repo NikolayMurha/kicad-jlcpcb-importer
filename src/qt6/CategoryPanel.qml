@@ -1,0 +1,297 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Rectangle {
+    id: panel
+    required property var bridge
+    required property var categories
+    property var facets: []
+    property string category: ""
+    property string subcategory: ""
+    property var filters: ({})
+    property bool browsing: true
+    property string expanded: ""
+    property int indexed: -1
+    readonly property string title: subcategory || category
+    readonly property var chips: Object.keys(filters).map(key => {
+        let f = filters[key]
+        let values = f.values.slice()
+        if (f.min) values.push("≥ " + f.min)
+        if (f.max) values.push("≤ " + f.max)
+        return {key:key, title:key + " · " + values.join(", ")}
+    })
+    signal changed()
+    color: palette.window
+    clip: true
+    function choose(first, second, refresh = true) {
+        browsing = !first
+        find.clear()
+        if (first === category && second === subcategory) return
+        filters = first ? bridge.savedFacets(first, second) : ({})
+        facets = []
+        category = first
+        subcategory = second
+        if (refresh) changed()
+    }
+    function apply(key, values, low, high) {
+        let next = Object.assign({}, filters)
+        if (!values.length && !low && !high) delete next[key]
+        else next[key] = {values, min:low, max:high}
+        filters = next
+        bridge.saveFacets(category, subcategory, filters)
+        changed()
+    }
+    function clearAttributes() {
+        filters = ({})
+        bridge.saveFacets(category, subcategory, filters)
+        changed()
+    }
+    function edit(facet) {
+        let old = filters[facet.name] || {values:[], min:"", max:""}
+        picker.name = facet.name
+        picker.unit = facet.unit
+        picker.chosen = old.values.slice()
+        low.text = old.min
+        high.text = old.max
+        query.clear()
+        let choices = bridge.facetValues(facet.name)
+        for (let v of picker.chosen)
+            if (!choices.some(o => o.label === v)) choices.unshift({label:v, count:0})
+        picker.options = choices
+        picker.y = Math.max(8, Math.min(panel.mapToItem(picker.parent,0,0).y, picker.parent.height - picker.height - 8))
+        picker.open()
+        query.forceActiveFocus()
+    }
+    readonly property var entries: {
+        let q = find.text.trim().toLowerCase()
+        let rows = []
+        if (!browsing) {
+            for (let f of facets)
+                if (f.name.toLowerCase().includes(q)) rows.push(f)
+            return rows
+        }
+        for (let first of Object.keys(categories).sort()) {
+            let matches = first.toLowerCase().includes(q)
+            let children = categories[first].filter(s => s && (matches || s.toLowerCase().includes(q)))
+            if (!matches && !children.length) continue
+            let open = !!q || expanded === first
+            rows.push({name:first, first, group:children.length > 0, open})
+            if (open && children.length) {
+                if (matches) rows.push({name:"All " + first, first, child:true, second:""})
+                for (let second of children) rows.push({name:second, first, child:true, second})
+            }
+        }
+        return rows
+    }
+    Rectangle { anchors.right:parent.right; height:parent.height; width:1; color:palette.mid }
+    Rectangle { width:parent.width; height:1; color:palette.mid }
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 10
+        spacing: 7
+        RowLayout {
+            Layout.fillWidth: true
+            UiButton {
+                objectName: "browseCategories"
+                text: panel.browsing ? "All categories" : "‹  Categories"
+                flat: true
+                onClicked: {
+                    if (panel.browsing) panel.choose("", "")
+                    else { panel.expanded = panel.category; panel.browsing = true; find.clear() }
+                }
+            }
+            Item { Layout.fillWidth: true }
+            UiButton {
+                visible: !!panel.category
+                flat: true
+                text: panel.browsing ? "Filters ›" : "Reset"
+                enabled: panel.browsing || panel.chips.length > 0
+                onClicked: {
+                    if (panel.browsing) { panel.browsing = false; find.clear() }
+                    else panel.clearAttributes()
+                }
+            }
+        }
+        Label {
+            visible: !panel.browsing
+            Layout.fillWidth: true
+            Layout.leftMargin: 6
+            text: panel.title
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            font.weight: Font.DemiBold
+            color: palette.link
+        }
+        UiField {
+            id: find
+            objectName: "categorySearch"
+            Layout.fillWidth: true
+            placeholderText: panel.browsing ? "Find a category" : "Find an attribute"
+            rightPadding: 30
+            UiButton {
+                anchors.right: parent.right
+                visible: !!find.text
+                flat: true
+                text: "×"
+                onClicked: find.clear()
+            }
+        }
+        ListView {
+            id: list
+            onModelChanged: positionViewAtBeginning()
+            objectName: "categoryList"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            model: panel.entries
+            spacing: 2
+            ScrollBar.vertical: ScrollBar {}
+            delegate: ItemDelegate {
+                id: entry
+                required property var modelData
+                readonly property bool marked: panel.browsing ?
+                    modelData.first === panel.category && (modelData.second || "") === panel.subcategory
+                    : !!panel.filters[modelData.name]
+                objectName: "facet-" + modelData.name
+                enabled: panel.browsing || panel.bridge.busy !== "Search"
+                width: list.width - 7
+                height: Math.max(33, line.implicitHeight + 12)
+                hoverEnabled: true
+                leftPadding: modelData.child ? 25 : 6
+                rightPadding: 6
+                background: Rectangle {
+                    radius: 5
+                    color: entry.marked ? palette.alternateBase : entry.hovered ? palette.midlight : "transparent"
+                }
+                contentItem: RowLayout {
+                    id: line
+                    spacing: 6
+                    Label {
+                        visible: !!entry.modelData.group
+                        text: entry.modelData.open ? "⌄" : "›"
+                        color: palette.placeholderText
+                        Layout.preferredWidth: 11
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: entry.modelData.name
+                        textFormat: Text.PlainText
+                        font.pixelSize: 12
+                        font.weight: entry.marked || entry.modelData.group ? Font.DemiBold : Font.Normal
+                        color: entry.marked ? palette.link : palette.text
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        visible: !panel.browsing
+                        text: entry.marked ? "✓" : String(entry.modelData.size ?? "")
+                        color: entry.marked ? palette.link : palette.placeholderText
+                        font.pixelSize: 11
+                    }
+                }
+                onClicked: {
+                    if (!panel.browsing) panel.edit(modelData)
+                    else if (modelData.group) {
+                        if (find.text) { panel.expanded = modelData.first; find.clear() }
+                        else panel.expanded = modelData.open ? "" : modelData.first
+                    } else panel.choose(modelData.first, modelData.second || "")
+                }
+            }
+            Label {
+                visible: !list.count
+                width: list.width
+                topPadding: 12
+                horizontalAlignment: Text.AlignHCenter
+                color: palette.placeholderText
+                text: panel.indexed >= 0 ? "Indexing attributes…" : panel.bridge.busy === "Search" ? "Searching…" : "No matches"
+            }
+        }
+    }
+
+    Popup {
+        id: picker
+        objectName: "attributePopup"
+        parent: Overlay.overlay
+        x: Math.min(panel.width + 6, parent.width - width - 8)
+        width: 354
+        height: Math.min(490, parent.height - 16)
+        padding: 15
+        focus: true
+        modal: true
+        property string name
+        property string unit
+        property var chosen: []
+        property var options: []
+        readonly property var shown: {
+            let q = query.text.trim().toLowerCase()
+            return options.filter(v => v.label.toLowerCase().includes(q))
+        }
+        readonly property string error: panel.bridge.rangeError(low.text, high.text, unit)
+        background: Rectangle { radius: 10; color: palette.base; border.color: palette.mid }
+        contentItem: ColumnLayout {
+            spacing: 9
+            RowLayout {
+                Label {
+                    text: picker.name
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                }
+                UiButton { flat:true; text:"Clear"; onClicked: { picker.chosen = []; low.clear(); high.clear() } }
+            }
+            RowLayout {
+                visible: !!picker.unit
+                UiField { id:low; objectName:"rangeMin"; Layout.fillWidth:true; placeholderText:"Min (" + picker.unit + ")" }
+                Label { text:"–" }
+                UiField { id:high; objectName:"rangeMax"; Layout.fillWidth:true; placeholderText:"Max (" + picker.unit + ")" }
+            }
+            Label { visible: !!picker.error; text:picker.error; color:palette.link; font.pixelSize:12 }
+            UiField { id:query; objectName:"valueSearch"; Layout.fillWidth:true; placeholderText:"Find a value" }
+            ListView {
+                id: values
+                objectName: "attributeValues"
+                onModelChanged: positionViewAtBeginning()
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: picker.shown
+                ScrollBar.vertical: ScrollBar {}
+                delegate: RowLayout {
+                    required property var modelData
+                    width: values.width - 10
+                    height: 32
+                    UiCheck {
+                        objectName: "value-" + modelData.label
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: modelData.label
+                        checked: picker.chosen.includes(modelData.label)
+                        ToolTip.visible: hovered
+                        ToolTip.text: text
+                        onClicked: picker.chosen = checked ? picker.chosen.concat(text) : picker.chosen.filter(x=>x!==text)
+                    }
+                    Label {
+                        text: modelData.count.toLocaleString(Qt.locale("en_US"),"f",0)
+                        color: palette.placeholderText
+                        font.pixelSize: 12
+                    }
+                }
+            }
+            RowLayout {
+                Label { text:picker.chosen.length + " selected"; Layout.fillWidth:true; color:palette.placeholderText }
+                UiButton { text:"Cancel"; onClicked:picker.close() }
+                UiButton {
+                    objectName: "applyFacet"
+                    text: "Apply"; primary:true; enabled: !picker.error
+                    onClicked: {
+                        picker.close()
+                        panel.apply(picker.name, picker.chosen, low.text.trim(), high.text.trim())
+                    }
+                }
+            }
+        }
+    }
+}

@@ -13,7 +13,7 @@ and territorial integrity. You can support Ukraine through [UNITED24](https://u2
 
 ## Qt 6 beta
 
-**This is the `qt6` development branch.** The PySide6 and QML interface runs
+**This branch previews parametric search for Qt 6.** The PySide6 and QML interface runs
 [as a KiCad IPC plugin](#use-the-qt-plugin-in-kicad-10) or
 [as a standalone window](#run-the-standalone-app). The existing
 [Classic plugin](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/main)
@@ -120,8 +120,8 @@ and the local catalog only.
 1. Press **Ctrl+K** or **⌘K** to focus search. Try `STM32F103C8T6`, `10k 0402`
    or a list such as `C8734, C14663, C25804`. The dropdown recalls the last
    ten distinct searches for this project.
-2. Open **Filters** to narrow results by manufacturer, package, category,
-   library type or availability. Select a row to inspect its specifications.
+2. Choose a category in **Categories**, or use **Filters** to narrow results by
+   manufacturer, package, library type or availability. Select a row to inspect its specifications.
    Click the LCSC code to open the product page or use the adjacent copy icon
    to copy the code. **PDF** opens the datasheet when available.
 3. Click **Import** in a row for one component. For multiple parts, check the
@@ -131,6 +131,24 @@ and the local catalog only.
 4. Check the status bar for the import result. Open **Log** for details.
    If new libraries are missing in KiCad, reopen the project or restart KiCad
    to reload its library tables.
+
+### Search by category and attributes
+
+Open **Categories**, expand **Resistors** and choose **Chip Resistor - Surface Mount**.
+You can leave the search box empty or combine keywords with the selected category.
+The sidebar now lists attributes found in that category. Choose **Package**,
+check `0402` and `0603`, then click **Apply**. Select **Resistance** and enter
+`10k` in both range fields to find 10 kΩ parts in either package.
+
+- Values within an attribute are alternatives. Different attributes must all match.
+  The count beside each value reflects the other active filters.
+- Numeric ranges include both endpoints and accept SI prefixes such as `50mW`
+  or `100nF`. Composite values such as `3V~30V` are available as exact choices.
+- Click a filter chip to remove it. **Clear filters** resets the attributes for
+  the current category. Choices are remembered per project and category.
+- The first visit builds a local index for that category. Large categories may
+  take several seconds. Updating the catalog invalidates the index. Filtering
+  and sorting cover the entire category before the table displays up to 1,000 rows.
 
 ![Light theme with filters open and three checked components ready for batch import](docs/qt6/batch.png)
 
@@ -233,7 +251,7 @@ checkout root. The window tests use Qt's offscreen platform and local fixtures.
 
 ```sh
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Fusion \
-  python3 -m unittest src.qt6.test_window src.qt6.test_ipc src.qt6.test_photo_cache src.qt6.test_quotes src.core.test_cleanup src.test_cli
+  python3 -m unittest src.qt6.test_window src.qt6.test_parametric src.qt6.test_ipc src.qt6.test_photo_cache src.qt6.test_quotes src.core.test_cleanup src.test_cli
 ```
 
 The [current PCM workflow](.github/workflows/kicad-pcm.yml) packages the

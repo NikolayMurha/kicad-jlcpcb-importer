@@ -26,6 +26,7 @@ from ..core.catalog import Catalog
 from ..core.standalone import load_settings, import_parts
 from .photo_cache import PhotoCache, PhotoProvider
 from .quotes import PartCache, quote
+from .parametric import CategoryIndex, bounds
 
 
 def details(code):
@@ -87,6 +88,7 @@ class Backend(QObject, ProjectTools):
     result = Signal(str, "QVariant")
     message = Signal(str)
     progress = Signal(float)
+    indexing = Signal(int)
     partState = Signal(str, str, str)
     quoteReady = Signal(str, "QVariantMap")
     picture = Signal(str, str, "QStringList")
@@ -128,6 +130,8 @@ class Backend(QObject, ProjectTools):
             self.photos = PhotoCache(get_plugin_cache_path())
         except (OSError, sqlite3.Error):
             self.photos = None
+        self._facets = CategoryIndex(get_plugin_cache_path())
+        self._counts = {}
         self._parts = PartCache(get_plugin_cache_path())
         self._selected = ThreadPoolExecutor(max_workers=1)
         self._images = ThreadPoolExecutor(max_workers=4)
@@ -336,6 +340,42 @@ class Backend(QObject, ProjectTools):
     def _image_done(self, code):
         self._pending_images.discard(code)
 
+    def _facet_key(self, first, second):
+        key = sha256(json.dumps([first, second]).encode()).hexdigest()
+        return f"attributes/{self._history_key}/{key}"
+
+    @Slot(str, str, "QVariantMap")
+    def saveFacets(self, first, second, filters):
+        key = self._facet_key(first, second)
+        if filters:
+            self._history.setValue(key, json.dumps(filters))
+        else:
+            self._history.remove(key)
+        self._history.sync()
+
+    @Slot(str, str, result="QVariantMap")
+    def savedFacets(self, first, second):
+        try:
+            saved = json.loads(self._history.value(self._facet_key(first, second), "{}"))
+            return saved if isinstance(saved, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    @Slot(str, str, str, result=str)
+    def rangeError(self, low, high, unit):
+        try:
+            bounds(low, high, unit)
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+    @Slot(str, result="QVariantList")
+    def facetValues(self, name):
+        if name not in self._counts:
+            return []
+        column, counts = self._counts[name]
+        return [dict(label=v, count=n) for v, n in column.options(counts)]
+
     @Slot("QVariantMap")
     def search(self, params):
         self._cancel_search.set()
@@ -350,9 +390,13 @@ class Backend(QObject, ProjectTools):
 
         def run():
             start = monotonic()
-            rows = self.library.search(params, self._cancel_search, quotes=self._parts.snapshot())
-            return dict(rows=rows, keyword=params["keyword"].strip(), elapsed=round((monotonic() - start) * 1000),
-                        limited=len(rows) == 1000 and not parse_lcsc_ids(params["keyword"]))
+            quotes = self._parts.snapshot()
+            if params.get("category") and self.library.ready:
+                data = self._facets.search(self.library, params, quotes, self._cancel_search, self.indexing.emit)
+            else:
+                rows = self.library.search(params, self._cancel_search, quotes=quotes)
+                data = dict(rows=rows, limited=len(rows) == 1000 and not parse_lcsc_ids(params["keyword"]))
+            return dict(data, keyword=params["keyword"].strip(), elapsed=round((monotonic() - start) * 1000))
         self._run("Search", run)
 
     def _run(self, name, work):
@@ -371,6 +415,10 @@ class Backend(QObject, ProjectTools):
 
     @Slot(str, object, str)
     def _finish(self, name, data, error):
+        if name == "Search":
+            self.indexing.emit(-1)
+            if data is not None and self._query is None:
+                self._counts = data.pop("_counts", {})
         self._busy = ""
         self.busyChanged.emit()
         if name != "Search" or self._query is None:

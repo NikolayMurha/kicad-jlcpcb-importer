@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Mapping
 
@@ -44,6 +45,8 @@ def build_parts_search_query(
     *,
     include_datasheet: bool = False,
     use_quotes: bool = False,
+    ids_only: bool = False,
+    row_ids=None,
 ) -> tuple[str, list[object]]:
     """Build a bound-parameter query for the user-facing part search."""
 
@@ -55,7 +58,7 @@ def build_parts_search_query(
 
     keyword = str(parameters.get("keyword") or "").strip()
     part_number = str(parameters.get("part_no") or "")
-    if not keyword and not part_number:
+    if not keyword and not part_number and not ids_only and row_ids is None:
         return "", []
 
     match_terms: list[str] = []
@@ -86,13 +89,23 @@ def build_parts_search_query(
         ("category", "First Category"),
         ("subcategory", "Second Category"),
         ("part_no", "MFR.Part"),
-        ("solder_joints", "Solder Joint"),
     )
     for key, column in fts_filters:
         value = str(parameters.get(key) or "")
         if not value or (key == "category" and value == "All"):
             continue
-        match_terms.append(f'{_fts_string(column)}:{_fts_string(value)}')
+        if len(value) < 3:
+            where.append(f'"{column}" = ? COLLATE NOCASE')
+            values.append(value)
+        else:
+            match_terms.append(f'{_fts_string(column)}:{_fts_string(value)}')
+
+    if parameters.get("solder_joints"):
+        where.append('CAST("Solder Joint" AS TEXT)=?')
+        values.append(str(parameters["solder_joints"]))
+    if row_ids is not None:
+        where.append("parts.rowid IN (SELECT value FROM json_each(?))")
+        values.append(json.dumps(row_ids))
 
     if match_terms:
         where.insert(0, "parts MATCH ?")
@@ -124,6 +137,9 @@ def build_parts_search_query(
 
     if not where:
         return "", []
+
+    if ids_only:
+        return "SELECT parts.rowid FROM parts WHERE " + " AND ".join(where), values
 
     selected = SEARCH_COLUMNS + (("Datasheet",) if include_datasheet else ())
     columns = ",".join(fields.get(column, f'"{column}"') for column in selected)

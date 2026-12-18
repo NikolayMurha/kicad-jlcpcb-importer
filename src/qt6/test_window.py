@@ -160,6 +160,75 @@ class WindowTest(unittest.TestCase):
         window.close()
         app.processEvents()
 
+    def test_category_tree_filters(self):
+        from .test_parametric import sample
+
+        app = QGuiApplication.instance() or QGuiApplication([])
+        root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
+        backend = Backend(root, True)
+        self.addCleanup(backend.shutdown)
+        backend.library.path = root / "test.db"
+        sample(backend.library.path)
+        engine = QQmlApplicationEngine()
+        warnings = []
+        engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
+        engine.setInitialProperties({"backend": backend})
+        engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+        window = engine.rootObjects()[0]
+        results = window.findChild(QObject, "results")
+
+        def settle():
+            for _ in range(200):
+                app.processEvents()
+                time.sleep(.01)
+                if not backend.busy:
+                    break
+            QTest.qWait(100)
+            self.assertFalse(backend.busy)
+
+        def find(item, name):
+            if item.objectName() == name and item.isVisible():
+                return item
+            for child in item.childItems():
+                found = find(child, name)
+                if found:
+                    return found
+            return None
+
+        def click(name):
+            control = find(window.contentItem(), name)
+            self.assertIsNotNone(control, name)
+            point = control.mapToScene(QPoint(12, int(control.height()/2))).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+            settle()
+
+        settle()
+        click("facet-Passives")
+        click("facet-Resistors")
+        self.assertEqual(results.property("count"), 4)
+        click("facet-Package")
+        click("value-0402")
+        click("value-0603")
+        click("applyFacet")
+        self.assertEqual(results.property("count"), 3)
+        click("facet-Resistance")
+        window.findChild(QObject, "rangeMin").setProperty("text", "10V")
+        self.assertFalse(window.findChild(QObject, "applyFacet").isEnabled())
+        window.findChild(QObject, "rangeMin").setProperty("text", "10k")
+        click("applyFacet")
+        self.assertEqual(results.property("count"), 2)
+        click("remove-Package")
+        click("clearCategory")
+        self.assertEqual(results.property("count"), 0)
+        click("facet-Resistors")
+        self.assertEqual(results.property("count"), 2)
+        click("remove-Resistance")
+        self.assertEqual(results.property("count"), 4)
+        self.assertFalse(warnings, warnings)
+        window.close()
+        del window, engine
+
     def test_window(self):
         self.exercise_window(offline=True)
 

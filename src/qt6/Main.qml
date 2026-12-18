@@ -68,18 +68,26 @@ ApplicationWindow {
     property bool descending: false
     property bool idle: backend.busy === ""
     property bool advanced: prefs.advanced_visible || false
-    property bool inspectorOpen: true
+    property bool panelOpen: true
+    property bool inspectorOpen: !panelOpen || width >= 1220
     property bool showLog: false
     readonly property int rowHeight: 82
     readonly property int photoSize: 76
     readonly property int photoColumnWidth: photoSize + 12
     readonly property int identityWidth: photoColumnWidth + 190
     // The visual column order is independent of the catalog's field order.
+    readonly property var parameterColumns: categoryPanel.facets
+        .filter(f => !["Manufacturer","Package"].includes(f.name))
+        .slice(0, 4).map(f => ({field: -1, key: f.name, label:f.name, width:130}))
+    readonly property var makerColumn: ({field:6, label:"Manufacturer", key:"Manufacturer", width:134})
     readonly property var columns: [
-        {field:6, label:"Manufacturer", key:"Manufacturer", width:134},
+        ...(categoryPanel.category ? [] : [makerColumn]),
         {field:5, label:"Availability", key:"Stock", width:112},
-        {field:8, label:"Pricing", key:"Price", width:151},
+        {field:8, label:"Pricing", key:"Price", width:categoryPanel.category ? 84 : 151},
         {field:2, label:"Package", key:"Package", width:84},
+        ...parameterColumns.slice(0, 2),
+        ...(categoryPanel.category ? [makerColumn] : []),
+        ...parameterColumns.slice(2),
         {field:3, label:"Joints", key:"Solder Joint", width:65},
         {field:4, label:"Type", key:"Library Type", width:80},
         {field:7, label:"Description", key:"Description", width:140}
@@ -131,8 +139,8 @@ ApplicationWindow {
     function search() {
         debounce.stop()
         backend.search({keyword:keyword.text, part_no:partNo.text, manufacturer:brand.text,
-            package:pkg.text, solder_joints:joints.text, category:category.currentText,
-            subcategory:sub.currentIndex > 0 ? sub.currentText : "", stock:stock.checked,
+            package:pkg.text, solder_joints:joints.text, category:categoryPanel.category,
+            subcategory:categoryPanel.subcategory, facets:categoryPanel.filters, stock:stock.checked,
             basic:basic.checked, extended:extended.checked,
             sort:sortKey, direction:descending ? "DESC" : "ASC"})
     }
@@ -143,7 +151,7 @@ ApplicationWindow {
     function loadIds(ids) {
         debounce.stop()
         brand.clear(); pkg.clear(); joints.clear(); partNo.clear()
-        category.currentIndex = 0; sub.currentIndex = 0
+        categoryPanel.choose("", "", false)
         stock.checked = false; basic.checked = false; extended.checked = false
         keyword.text = ids.join(",")
         bomQuery = keyword.text
@@ -178,6 +186,7 @@ ApplicationWindow {
             win.importStates[code] = {status, error}
             win.importStatesChanged()
         }
+        function onIndexing(count) { categoryPanel.indexed = count }
         function onProgress(value) { progress.value = value }
         function onCacheCleared() {
             preview.reset()
@@ -207,13 +216,15 @@ ApplicationWindow {
                     backend.rememberSearch(data.keyword)
                 preview.reset()
                 quotes = ({})
+                categoryPanel.facets = data.facets || []
                 rows = data.rows
                 selection = requested.length ? rows.map(r=>r.code) : selection.filter(code=>rows.some(row=>row.code===code))
                 let missing = requested.length - selection.length
                 requested = []
                 results.currentIndex = rows.length ? 0 : -1
                 results.positionViewAtBeginning()
-                status = (data.limited ? "First " : "") + rows.length + " results  ·  " + data.elapsed + " ms"
+                let total = data.total === undefined ? rows.length : data.total.toLocaleString(Qt.locale("en_US"),"f",0)
+                status = (data.limited ? "First " + rows.length + (data.total ? " of " + total : "") : total) + " results  ·  " + data.elapsed + " ms"
                 if (missing>0) notify(status + "  ·  " + missing + " IDs missing from catalog")
                 break
             case "BOM": loadIds(data); break
@@ -295,6 +306,7 @@ ApplicationWindow {
         text: caption + (sortKey === field ? (descending ? " ↓" : " ↑") : "")
         contentItem: Label {
             text: parent.text
+            elide: Text.ElideRight
             font.pixelSize: 12
             font.weight: Font.Medium
             verticalAlignment: Text.AlignVCenter
@@ -493,6 +505,13 @@ ApplicationWindow {
         RowLayout {
             Layout.margins: 14
             spacing: 8
+            UiButton {
+                objectName: "toggleCategories"
+                text: "Categories"
+                icon.source: "icons/categories.svg"
+                active: win.panelOpen
+                onClicked: win.panelOpen = !win.panelOpen
+            }
             Filter {
                 id: keyword; objectName:"keyword"; focus:true
                 placeholderText: "Search components by keyword, part number or LCSC ID"
@@ -595,11 +614,49 @@ ApplicationWindow {
         }
         RowLayout {
             visible:advanced; Layout.leftMargin:14; Layout.rightMargin:14; Layout.bottomMargin:10
-            UiCombo { id:category; Layout.fillWidth:true; model:["All"].concat(Object.keys(catalog.categories)); onActivated:{sub.currentIndex=0;win.schedule()} }
-            UiCombo { id:sub; Layout.fillWidth:true; model:["All subcategories"].concat(catalog.categories[category.currentText]||[]); onActivated:win.schedule() }
             Toggle { id:basic; text:"Basic"; checked:prefs.basic ?? true }
             Toggle { id:extended; text:"Extended"; checked:prefs.extended ?? true }
             Toggle { id:stock; text:"In stock"; checked:prefs.stock || false }
+        }
+        RowLayout {
+            visible: !!categoryPanel.category
+            Layout.fillWidth: true
+            Layout.leftMargin: 14; Layout.rightMargin: 14; Layout.bottomMargin: 9
+            spacing: 6
+            UiButton {
+                objectName: "clearCategory"
+                active: true
+                text: categoryPanel.title + "   ×"
+                Layout.maximumWidth: win.width * 0.30
+                onClicked: categoryPanel.choose("", "")
+                ToolTip.visible: hovered
+                ToolTip.text: "Clear category and attributes"
+            }
+            ListView {
+                id: chips
+                Layout.fillWidth: true
+                Layout.preferredHeight: 34
+                orientation: ListView.Horizontal
+                spacing: 6
+                clip: true
+                model: categoryPanel.chips
+                ScrollBar.horizontal: ScrollBar {}
+                delegate: UiButton {
+                    required property var modelData
+                    objectName: "remove-" + modelData.key
+                    text: modelData.title + "   ×"
+                    width: Math.min(240, implicitWidth)
+                    ToolTip.visible: hovered
+                    ToolTip.text: modelData.title
+                    onClicked: categoryPanel.apply(modelData.key, [], "", "")
+                }
+            }
+            UiButton {
+                visible: categoryPanel.chips.length > 0
+                text: "Clear filters"
+                flat: true
+                onClicked: categoryPanel.clearAttributes()
+            }
         }
         SplitView {
             id: workspace
@@ -623,6 +680,20 @@ ApplicationWindow {
                 SplitView.fillHeight: true
                 SplitView.minimumHeight: workspace.minimumTableHeight
                 spacing: 0
+                CategoryPanel {
+                    id: categoryPanel
+                    objectName: "categoryPanel"
+                    visible: win.panelOpen
+                    Layout.preferredWidth: win.width < 1150 ? 224 : 260
+                    Layout.fillHeight: true
+                    bridge: win.backend
+                    categories: win.catalog.categories
+                    onChanged: {
+                        if (win.initialized) win.search()
+                    }
+                    onCategoryChanged: { win.rows = []; results.contentX = 0 }
+                    onSubcategoryChanged: { win.rows = []; results.contentX = 0 }
+                }
                 Rectangle {
                     Layout.fillHeight:true; Layout.fillWidth:true; color:palette.base; clip:true
                     Rectangle {
@@ -694,6 +765,8 @@ ApplicationWindow {
                                 SortHeader {
                                     required property var modelData
                                     width: win.columnWidth(modelData)
+                                    enabled: modelData.field !== -1
+                                    clip: true
                                     field: modelData.key
                                     objectName: "sort-" + field
                                     caption: modelData.label
@@ -855,7 +928,8 @@ ApplicationWindow {
                                     PartCell {
                                         required property var modelData
                                         readonly property int field: modelData.field
-                                        readonly property string value: row.offer && field === 5 ? row.offer.stock
+                                        readonly property string value: field === -1 ? String(row.modelData.params?.[modelData.key] ?? "—")
+                                            : row.offer && field === 5 ? row.offer.stock
                                             : row.offer && field === 8 ? row.offer.price : row.modelData.cells[field]
                                         readonly property bool knownStock: field === 5 && /^\d+$/.test(value)
                                         readonly property string lastKnown: row.offer ? "" : row.modelData.details["Last known"] || ""
@@ -891,9 +965,11 @@ ApplicationWindow {
                     Column {
                         visible: !rows.length; anchors.centerIn:parent; spacing:12
                         Image { source:"../../qt-plugin/chip_48.png"; width:44; height:44; anchors.horizontalCenter:parent.horizontalCenter }
-                        Label { anchors.horizontalCenter:parent.horizontalCenter; text:keyword.length?"No matching parts":"Find a component";font.pixelSize:19;font.weight:Font.DemiBold }
-                        Label { anchors.horizontalCenter:parent.horizontalCenter; text:keyword.length?"Adjust your search or filters":"Enter a keyword, paste LCSC IDs or load a BOM.";color:secondary }
-                        UiButton { visible:!keyword.length;anchors.horizontalCenter:parent.horizontalCenter;text:"Try C1002";onClicked:{keyword.text="C1002";win.search()} }
+                        Label { anchors.horizontalCenter:parent.horizontalCenter; text: categoryPanel.indexed >= 0 ? "Indexing attributes…" : backend.busy === "Search" ? "Searching…" :
+                            keyword.length || categoryPanel.category ? "No matching parts" : "Find a component";font.pixelSize:19;font.weight:Font.DemiBold }
+                        Label { anchors.horizontalCenter:parent.horizontalCenter; text: categoryPanel.indexed >= 0 ? categoryPanel.indexed.toLocaleString(Qt.locale("en_US"),"f",0) + " parts · cached for next time" :
+                            keyword.length || categoryPanel.category ? "Adjust your search or filters" : "Choose a category or enter a part number.";color:secondary }
+                        UiButton { visible:!keyword.length && !categoryPanel.category;anchors.horizontalCenter:parent.horizontalCenter;text:"Try C1002";onClicked:{keyword.text="C1002";win.search()} }
                     }
                 }
                 Rectangle { visible:!!current && inspectorOpen; Layout.fillHeight:true; implicitWidth:1; color:palette.mid }
