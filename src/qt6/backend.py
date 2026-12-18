@@ -1,7 +1,6 @@
 """Qt boundary for catalog, project and library operations."""
 
 from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
 from hashlib import sha256
 import json
 import sqlite3
@@ -26,14 +25,14 @@ from ..core.sym_lib_reader import get_connected_elibz_libs, get_connected_fp_lib
 from ..core.catalog import Catalog
 from ..core.standalone import load_settings, import_parts
 from .photo_cache import PhotoCache, PhotoProvider
+from .quotes import PartCache, quote
 
 
-@lru_cache(maxsize=512)
 def details(code):
     api = LCSC_API()
     response = api.get_part_data(code)
-    if not response["success"]:
-        raise ValueError(response["msg"])
+    if not response["success"] or response["data"].get("success") is False:
+        raise ValueError(response.get("msg", "Details unavailable"))
     data = response["data"]["data"]
     photos = api.resolve_part_gallery(data)
     image = api.normalize_external_url(api.resolve_part_image_url(data, "320x320"))
@@ -89,6 +88,7 @@ class Backend(QObject, ProjectTools):
     message = Signal(str)
     progress = Signal(float)
     partState = Signal(str, str, str)
+    quoteReady = Signal(str, "QVariantMap")
     picture = Signal(str, str, "QStringList")
     _completed = Signal(str, object, str)
     busyChanged = Signal()
@@ -128,6 +128,8 @@ class Backend(QObject, ProjectTools):
             self.photos = PhotoCache(get_plugin_cache_path())
         except (OSError, sqlite3.Error):
             self.photos = None
+        self._parts = PartCache(get_plugin_cache_path())
+        self._selected = ThreadPoolExecutor(max_workers=1)
         self._images = ThreadPoolExecutor(max_workers=4)
         self._pending_images = set()
         self.picture.connect(self._image_done)
@@ -285,7 +287,28 @@ class Backend(QObject, ProjectTools):
     @Slot()
     def shutdown(self):
         self._closing.set()
+        self._selected.shutdown(wait=False, cancel_futures=True)
         self._images.shutdown(wait=False, cancel_futures=True)
+
+    def _part(self, code):
+        try:
+            return self._parts.get(code, details, self.offline) or {}
+        except Exception:
+            # A blocked or malformed response must leave the local catalog usable.
+            return {}
+
+    @Slot(str, bool)
+    def refreshQuote(self, code, selected):
+        if self._closing.is_set() or parse_lcsc_ids(code) != [code]:
+            return
+
+        def load():
+            part = self._part(code)
+            update = quote(code, part.get("data", {}))
+            if update and not self._closing.is_set():
+                self.quoteReady.emit(code, update)
+
+        (self._selected if selected else self._images).submit(load)
 
     @Slot(str, result=bool)
     def thumbnail(self, code):
@@ -298,9 +321,9 @@ class Backend(QObject, ProjectTools):
         def load():
             try:
                 if self.photos:
-                    image, photos = self.photos.gallery(code, self.offline, details)
+                    image, photos = self.photos.gallery(code, self.offline, self._part)
                 else:
-                    part = details(code)
+                    part = self._part(code)
                     image, photos = part["image"], part["photos"]
             except Exception:
                 image, photos = "", []
@@ -327,7 +350,7 @@ class Backend(QObject, ProjectTools):
 
         def run():
             start = monotonic()
-            rows = self.library.search(params, self._cancel_search)
+            rows = self.library.search(params, self._cancel_search, quotes=self._parts.snapshot())
             return dict(rows=rows, keyword=params["keyword"].strip(), elapsed=round((monotonic() - start) * 1000),
                         limited=len(rows) == 1000 and not parse_lcsc_ids(params["keyword"]))
         self._run("Search", run)
@@ -383,7 +406,7 @@ class Backend(QObject, ProjectTools):
                 raise ValueError("No LCSC IDs found in this BOM")
             return ids
         if name == "Details":
-            return details(args["code"])
+            return self._part(args["code"])
         if name == "Save PDF":
             if QUrl(args["url"]).scheme() not in ("http", "https"):
                 raise ValueError("Invalid datasheet link")

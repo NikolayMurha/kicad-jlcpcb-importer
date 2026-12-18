@@ -51,6 +51,15 @@ ApplicationWindow {
     property var rows: []
     property var selection: []
     property var current: rows[results.currentIndex] || null
+    property var quotes: ({})
+    readonly property var currentDetails: {
+        if (!current) return {}
+        let q = quotes[current.code]
+        if (!q) return current.details
+        let fields = Object.assign({}, current.details, {Stock:q.stock, Price:q.tiers})
+        delete fields["Last known"]
+        return fields
+    }
     property var live: ({})
     property var images: ({})
     property string pdf: live.pdf || (current ? current.pdf : "")
@@ -92,7 +101,10 @@ ApplicationWindow {
     onWidthChanged: preview.reset()
     onHeightChanged: preview.reset()
     onActiveChanged: if (!active) preview.reset()
-    onCurrentChanged: live = ({})
+    onCurrentChanged: {
+        live = ({})
+        if (current) backend.refreshQuote(current.code, true)
+    }
     onClosing: function(event) {
         if (!idle) {
             event.accepted = false
@@ -144,7 +156,9 @@ ApplicationWindow {
             selection = rows.slice(Math.min(results.currentIndex,index), Math.max(results.currentIndex,index)+1).map(r=>r.code)
         } else if (modifiers & (Qt.ControlModifier | Qt.MetaModifier)) {
             selection = selection.includes(code) ? selection.filter(c=>c!==code) : selection.concat(code)
-        } else selection = [code]
+        }
+        // Browsing a row changes the inspector without changing the import list.
+        if (results.currentIndex === index) backend.refreshQuote(code, true)
         results.currentIndex = index
     }
     function lcscUrl(code) {
@@ -169,6 +183,12 @@ ApplicationWindow {
             preview.reset()
             images = {}
         }
+        function onQuoteReady(code, update) {
+            if (rows.some(r => r.code === code)) {
+                quotes[code] = update
+                quotesChanged()
+            }
+        }
         function onPicture(code, url, photos) {
             if (url && (url.startsWith("image://parts/") || (backend.online && /^https?:/.test(url)))) {
                 images = Object.assign({}, images, {[code]:{url, photos}})
@@ -186,6 +206,7 @@ ApplicationWindow {
                 if (data.keyword !== bomQuery && data.keyword === keyword.text.trim())
                     backend.rememberSearch(data.keyword)
                 preview.reset()
+                quotes = ({})
                 rows = data.rows
                 selection = requested.length ? rows.map(r=>r.code) : selection.filter(code=>rows.some(row=>row.code===code))
                 let missing = requested.length - selection.length
@@ -280,7 +301,7 @@ ApplicationWindow {
             color: parent.hovered ? palette.text : secondary
         }
         onClicked: {
-            descending = sortKey === field && !descending
+            descending = sortKey === field ? !descending : field === "Stock"
             sortKey = field
             win.search()
         }
@@ -674,6 +695,7 @@ ApplicationWindow {
                                     required property var modelData
                                     width: win.columnWidth(modelData)
                                     field: modelData.key
+                                    objectName: "sort-" + field
                                     caption: modelData.label
                                 }
                             }
@@ -703,6 +725,13 @@ ApplicationWindow {
                             Rectangle { anchors.bottom:parent.bottom; width:parent.width; height:1; color:win.rule }
                             Rectangle { width:2; height:parent.height; color:palette.highlight; visible:row.ListView.isCurrentItem }
                             property bool waitingForPhoto: false
+                            readonly property var offer: win.quotes[modelData.code]
+                            readonly property bool inView: y + height > results.contentY && y < results.contentY + results.height
+                            Timer {
+                                interval: 220
+                                running: row.inView && !results.moving && !row.ListView.isCurrentItem
+                                onTriggered: backend.refreshQuote(row.modelData.code, false)
+                            }
                             Component.onCompleted: waitingForPhoto = !thumbnail.entry && backend.thumbnail(modelData.code)
                             Connections {
                                 target: backend
@@ -826,8 +855,10 @@ ApplicationWindow {
                                     PartCell {
                                         required property var modelData
                                         readonly property int field: modelData.field
-                                        readonly property string value: row.modelData.cells[field]
+                                        readonly property string value: row.offer && field === 5 ? row.offer.stock
+                                            : row.offer && field === 8 ? row.offer.price : row.modelData.cells[field]
                                         readonly property bool knownStock: field === 5 && /^\d+$/.test(value)
+                                        readonly property string lastKnown: row.offer ? "" : row.modelData.details["Last known"] || ""
                                         rowIndex: row.index
                                         width: win.columnWidth(modelData)
                                         height: row.height
@@ -837,16 +868,19 @@ ApplicationWindow {
                                         copyValue: value
                                         text: knownStock ? Number(value).toLocaleString(Qt.locale("en_US"), "f", 0)
                                                          : value || "—"
-                                        color: field === 6 ? palette.link : field === 7 ? secondary : palette.text
+                                        color: (lastKnown && (field === 5 || field === 8)) ? secondary
+                                             : field === 6 ? palette.link : field === 7 ? secondary : palette.text
                                         font.weight: field === 5 ? Font.DemiBold : Font.Normal
                                         font.pixelSize: field === 8 ? 12 : 13
                                         Label {
+                                            objectName: parent.knownStock ? "stockStatus-" + row.modelData.code : ""
                                             visible: parent.knownStock
                                             x: 8; y: 31
                                             font.pixelSize: 12
                                             font.weight: Font.Normal
-                                            color: Number(parent.value) > 0 ? positive : secondary
-                                            text: Number(parent.value) > 0 ? "In stock" : "Out of stock"
+                                            color: !parent.lastKnown && Number(parent.value) > 0 ? positive : secondary
+                                            text: parent.lastKnown ? "Last known\n" + parent.lastKnown
+                                                  : Number(parent.value) > 0 ? "In stock" : "Out of stock"
                                         }
                                     }
                                 }
@@ -938,9 +972,14 @@ ApplicationWindow {
                                 photos: inspectorGallery.urls
                             }
                         }
-                        Label { text:current?current.cells[8]:""; font.weight:Font.DemiBold; color:positive }
+                        Label {
+                            objectName: "inspectorPrice"
+                            text: current ? (win.quotes[current.code]?.price || current.cells[8]) : ""
+                            font.weight: Font.DemiBold
+                            color: positive
+                        }
                         Rectangle { Layout.fillWidth:true; implicitHeight:1; color:palette.mid }
-                        Fields { Layout.fillHeight:true;Layout.fillWidth:true; values:current?current.details:{}; bridge:backend }
+                        Fields { Layout.fillHeight:true;Layout.fillWidth:true; values:win.currentDetails; bridge:backend }
                         RowLayout {
                             enabled:!!current
                             UiButton {
@@ -1076,7 +1115,7 @@ ApplicationWindow {
         title:current?current.code+"  ·  "+current.cells[1]:"";standardButtons:Dialog.Close
         contentItem:ColumnLayout {
             Image { visible:!!source.toString(); asynchronous:true; source:current ? images[current.code]?.url || live.image || "" : "";Layout.fillWidth:true;Layout.preferredHeight:160;fillMode:Image.PreserveAspectFit }
-            Fields {Layout.fillHeight:true;Layout.fillWidth:true;values:Object.assign({},current?current.details:{},live.data||{});bridge:backend}
+            Fields {Layout.fillHeight:true;Layout.fillWidth:true;values:Object.assign({},win.currentDetails,live.data||{});bridge:backend}
             RowLayout {
                 UiButton {text:"Open datasheet";enabled:!!pdf && backend.online;onClicked:backend.openUrl(pdf)}
                 UiButton {text:"Save PDF…";enabled:!!pdf && backend.online && idle;onClicked:savePdf.open()}

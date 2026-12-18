@@ -110,6 +110,56 @@ class WindowTest(unittest.TestCase):
             window.close()
             del window, engine
 
+    def test_visible_and_selected_quotes(self):
+        from .test_quotes import fixture
+
+        app = QGuiApplication.instance() or QGuiApplication([])
+        root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
+        backend = Backend(root)
+        self.addCleanup(backend.shutdown)
+        backend.library.path = root / "parts.db"
+        _make_database(backend.library.path, "C1002")
+        with closing(sqlite3.connect(backend.library.path)) as db, db:
+            db.execute("INSERT INTO parts ([LCSC Part]) VALUES ('C1003')")
+            db.execute("""UPDATE parts SET [Library Type]='Basic', Stock='22', Price='1-:0.1',
+                          Attributes='{"Last known":"2026-09-10"}'""")
+        # A disk photo hit must not suppress price refresh.
+        self.enterContext(patch.object(backend.photos, "gallery", return_value=("", [])))
+        lookup = self.enterContext(patch("src.qt6.backend.details", side_effect=fixture))
+        errors = []
+        backend.result.connect(lambda name, data: errors.append(data) if name == "Error" else None)
+        engine = QQmlApplicationEngine()
+        engine.setInitialProperties({"backend": backend})
+        engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+        window = engine.rootObjects()[0]
+        window.findChild(QObject, "keyword").setProperty("text", "C1002,C1003")
+        window.search()
+        for _ in range(150):
+            QTest.qWait(20)
+            if len(window.property("quotes").toVariant()) == 2:
+                break
+        self.assertEqual(lookup.call_args_list, [call("C1002"), call("C1003")])
+        self.assertEqual(window.property("quotes").toVariant()["C1003"]["price"], "$0.064")
+        fields = window.property("currentDetails").toVariant()
+        self.assertNotIn("Last known", fields)
+        self.assertEqual(fields["Stock"], "372")
+        self.assertEqual(window.findChild(QObject, "inspectorPrice").property("text"), "$0.064")
+        window.select(1, 0)
+        backend._selected.submit(lambda: None).result(timeout=2)
+        app.processEvents()
+        self.assertEqual(lookup.call_count, 2)
+        with patch("src.qt6.quotes.time", return_value=time.time()+90000):
+            lookup.side_effect = TimeoutError
+            window.select(1, 0)
+            backend._selected.submit(lambda: None).result(timeout=2)
+            app.processEvents()
+            self.assertEqual(lookup.call_count, 3)
+            self.assertEqual(window.property("currentDetails").toVariant()["Stock"], "372")
+        self.assertFalse(errors)
+        window.close()
+        app.processEvents()
+
     def test_window(self):
         self.exercise_window(offline=True)
 
@@ -288,6 +338,9 @@ class WindowTest(unittest.TestCase):
             db.execute("UPDATE parts SET [Library Type]='Basic', Price='1-:0.012'")
             db.execute("""UPDATE parts SET [MFR.Part]='0402WGF5103TCE',
                           [Stock]='1885' WHERE [LCSC Part]='C1002'""")
+            if offline:
+                db.execute("UPDATE parts SET Attributes=? WHERE [LCSC Part]='C1002'",
+                           ('{"Last known":"2026-09-10"}',))
             db.commit()
         engine = QQmlApplicationEngine()
         warnings = []
@@ -369,11 +422,29 @@ class WindowTest(unittest.TestCase):
             if mode != "system":
                 self.assertEqual(window.property("dark"), mode == "dark")
         window.findChild(QObject, "keyword").setProperty("text", "C1002,C1003" if offline else "C1002")
+        if offline:
+            lcsc_header = window.findChild(QObject, "lcscHeader")
+            headers = lcsc_header.parentItem().parentItem().childItems()
+            stock_header = next(item for item in headers if item.objectName() == "sort-Stock")
+            for descending in (True, False):
+                stock_header.clicked.emit()
+                settle()
+                self.assertEqual(window.property("sortKey"), "Stock")
+                self.assertEqual(window.property("descending"), descending)
+            lcsc_header.clicked.emit()
+            settle()
         window.search()
         settle()
         self.assertEqual(window.findChild(QObject, "results").property("count"), 2 if offline else 1)
         row = window.findChild(QObject, "results").property("currentItem")
         self.assertEqual(row.property("modelData")["cells"][8], "$0.012")
+        def children(item):
+            for child in item.childItems():
+                yield child
+                yield from children(child)
+
+        status = next(item for item in children(row) if item.objectName() == "stockStatus-C1002")
+        self.assertEqual(status.property("text"), "Last known\n2026-09-10" if offline else "In stock")
         quick = row.findChild(QObject, "rowImport-C1002")
         self.assertEqual(quick.isEnabled(), not offline)
         if offline:
@@ -421,6 +492,8 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(window.findChild(QObject, "statusBar").height(), 26)
         position = row.mapToScene(QPoint())
         window.select(0, 0)
+        self.assertEqual(window.property("selection").toVariant(), [])
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, row.mapToScene(QPoint(20, 20)).toPoint())
         self.assertEqual(row.mapToScene(QPoint()), position)
         self.assertEqual(button.isVisible(), not offline)
         if not offline:
@@ -431,6 +504,15 @@ class WindowTest(unittest.TestCase):
             window.select(1, Qt.ControlModifier.value)
             self.assertEqual(window.findChild(QObject, "photoCaption").property("text"), "2 selected")
             self.assertEqual(row.mapToScene(QPoint()), position)
+            results = window.findChild(QObject, "results")
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, row.mapToScene(QPoint(80, 41)).toPoint())
+            self.assertEqual(results.property("currentIndex"), 0)
+            self.assertEqual(window.property("selection").toVariant(), ["C1002", "C1003"])
+            QTest.keyClick(window, Qt.Key_Down)
+            self.assertEqual(results.property("currentIndex"), 1)
+            self.assertEqual(window.property("selection").toVariant(), ["C1002", "C1003"])
+            QTest.keyClick(window, Qt.Key_Space)
+            self.assertEqual(window.property("selection").toVariant(), ["C1002"])
             window.select(0, 0)
             self.check_preview(window)
             self.check_log_layout(window, backend)

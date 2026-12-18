@@ -41,10 +41,10 @@ class Catalog:
         suffix = " · Update recommended" if stale_install_date(str(self.path)) else ""
         return dict(label=f"{count or 0:,} parts · {date or '—'}{suffix}", categories=categories)
 
-    def search(self, params, cancelled=None):
+    def search(self, params, cancelled=None, *, quotes=()):
         query, args = build_parts_search_query(
             params, params.get("sort", SEARCH_COLUMNS[0]), params.get("direction", "ASC"),
-            include_datasheet=True,
+            include_datasheet=True, use_quotes=bool(quotes),
         )
         if not query:
             return []
@@ -53,6 +53,9 @@ class Catalog:
         qty = max(1, int(params.get("qty") or 1))
         rows = []
         with self.connect() as db:
+            if quotes:
+                db.execute("CREATE TEMP TABLE quotes(code TEXT PRIMARY KEY, quantity TEXT, tiers TEXT) WITHOUT ROWID")
+                db.executemany("INSERT INTO quotes VALUES (?,?,?)", quotes)
             if cancelled is not None:
                 db.set_progress_handler(cancelled.is_set, 5000)
             for row in db.execute(query, args):

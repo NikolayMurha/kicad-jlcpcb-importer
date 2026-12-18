@@ -110,8 +110,12 @@ destination file.
 ## Find and import parts
 
 On first launch, choose **Download** to install the local catalog. Allow several
-GB of free disk space. **Update database** replaces the local catalog. Stock and
-unit prices reflect the catalog snapshot dated in the status bar.
+GB of free disk space. **Update database** replaces the local catalog. Search, filtering and sorting
+use the local catalog with fresh cached quotes applied before the result limit. Qt checks JLCPCB for the selected part immediately and
+refreshes visible rows in the background after scrolling stops. Stock and price
+tiers are cached for 24 hours across restarts. A blocked, incomplete or failed
+request leaves the displayed values unchanged. Offline mode uses cached data
+and the local catalog only.
 
 1. Press **Ctrl+K** or **⌘K** to focus search. Try `STM32F103C8T6`, `10k 0402`
    or a list such as `C8734, C14663, C25804`. The dropdown recalls the last
@@ -229,7 +233,7 @@ checkout root. The window tests use Qt's offscreen platform and local fixtures.
 
 ```sh
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Fusion \
-  python3 -m unittest src.qt6.test_window src.qt6.test_ipc src.qt6.test_photo_cache src.core.test_cleanup src.test_cli
+  python3 -m unittest src.qt6.test_window src.qt6.test_ipc src.qt6.test_photo_cache src.qt6.test_quotes src.core.test_cleanup src.test_cli
 ```
 
 The [current PCM workflow](.github/workflows/kicad-pcm.yml) packages the
