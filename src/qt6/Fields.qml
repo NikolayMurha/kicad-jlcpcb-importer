@@ -19,7 +19,7 @@ ListView {
             wrapMode: Text.Wrap
             text: fields.labels[modelData] ?? modelData
             color: palette.placeholderText
-            font.pixelSize: 12
+            font.pixelSize: (ApplicationWindow.window?.font.pixelSize ?? 14) - 1
             textFormat: Text.PlainText
         }
         Label {

@@ -193,7 +193,13 @@ The screenshots use a sample project and product photos from JLCPCB.
 
 ## Settings and storage
 
-![Importer settings with project storage, KiCad output and a 500 MB image cache limit](docs/qt6/settings.png)
+In **Settings → Plugin**, use **A−** or **A+** to preview text sizes from Small
+to Extra large. **Reset** restores the default size. **Save** applies the size
+across projects in this Qt profile. **Cancel** undoes the preview.
+
+![Plugin settings with a category preview, text size controls and image cache](docs/qt6/settings.png)
+
+In **Settings → Project**, choose where to store imported libraries.
 
 | Storage | Where imports go |
 | --- | --- |
@@ -206,7 +212,7 @@ The screenshots use a sample project and product photos from JLCPCB.
 in `jlcpcb_importer.json`. KiCad output uses EasyEDA conversion. Automatic
 matching against built-in KiCad libraries is disabled in QT.
 
-**Image cache** shows the disk usage and image count. The default limit is
+**Settings → Plugin → Image cache** shows the disk usage and image count. The default limit is
 500 MB across projects in the same QT installation. Save a smaller limit to
 evict the least recently used photos first. **Clear cache** immediately removes
 cached photos and leaves the parts database and search history intact.

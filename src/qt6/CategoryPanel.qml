@@ -8,6 +8,7 @@ Rectangle {
     required property var categories
     required property var categoryCounts
     required property int maximumPanelWidth
+    required property int textSize
     property int preferredPanelWidth: bridge.categoryWidth()
     function boundedWidth(value) {
         return Math.max(216, Math.min(Math.round(value), maximumPanelWidth))
@@ -208,7 +209,9 @@ Rectangle {
             Layout.fillWidth: true
             UiButton {
                 objectName: "browseCategories"
-                text: panel.browsing ? "All categories" : "‹  Categories"
+                text: panel.browsing ? (panel.width < 260 && panel.category ? "All" : "All categories") : "‹  Categories"
+                font.pixelSize: panel.textSize
+                leftPadding: 6
                 flat: true
                 onClicked: {
                     if (panel.browsing) panel.choose("", "")
@@ -219,6 +222,8 @@ Rectangle {
             UiButton {
                 visible: !!panel.category
                 flat: true
+                font.pixelSize: panel.textSize - 2
+                leftPadding: 6
                 text: panel.browsing ? "Filters ›" : "Reset"
                 enabled: panel.browsing || panel.chips.length > 0
                 onClicked: {
@@ -234,6 +239,7 @@ Rectangle {
             Label {
                 Layout.fillWidth: true
                 text: panel.title
+                font.pixelSize: panel.textSize
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 font.weight: Font.DemiBold
@@ -248,12 +254,15 @@ Rectangle {
         UiField {
             id: find
             objectName: "categorySearch"
+            font.pixelSize: panel.textSize
+            implicitHeight: 36
             onTextChanged: if (panel.browsing) panel.categoryQuery = text
             Layout.fillWidth: true
             placeholderText: panel.browsing ? "Find a category" : "Find an attribute"
             rightPadding: 30
             UiButton {
                 anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
                 visible: !!find.text
                 flat: true
                 text: "×"
@@ -296,7 +305,7 @@ Rectangle {
                             (modelData.shortcut ? "shortcut-" : "facet-") + modelData.name
                 enabled: panel.browsing || panel.bridge.busy !== "Search"
                 width: list.width - 7
-                height: Math.max(33, nameLabel.implicitHeight + 12)
+                height: Math.max(36, nameLabel.implicitHeight + 12)
                 hoverEnabled: true
                 ToolTip.visible: hovered && !star.hovered && (modelData.shortcut && !!modelData.second ||
                                  !panel.browsing && panel.attributeLabel(modelData.name) !== modelData.name)
@@ -313,7 +322,8 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: !!entry.modelData.group
                         text: entry.modelData.open ? "⌄" : "›"
-                        color: palette.placeholderText
+                        font.pixelSize: panel.textSize + 1
+                        color: palette.windowText
                     }
                     Label {
                         id: nameLabel
@@ -330,8 +340,9 @@ Rectangle {
                                 : row.name + " (" + count.toLocaleString(Qt.locale("en_US"), "f", 0) + ")"
                         }
                         textFormat: Text.PlainText
-                        font.pixelSize: 12
-                        font.weight: entry.marked || entry.modelData.group ? Font.DemiBold : Font.Normal
+                        font.pixelSize: panel.textSize
+                        font.weight: entry.marked || entry.modelData.favoritesHeader ? Font.DemiBold :
+                                     entry.modelData.group ? Font.Medium : Font.Normal
                         color: entry.marked || entry.modelData.favoritesHeader ? palette.link : palette.text
                         wrapMode: Text.Wrap
                     }
@@ -344,7 +355,7 @@ Rectangle {
                         first: entry.modelData.first || ""
                         second: entry.modelData.second || ""
                         visible: panel.browsing && !!first && (!entry.modelData.child || !!second || !!entry.modelData.shortcut)
-                        opacity: saved || hovered || visualFocus || entry.hovered ? 1 : 0.45
+                        opacity: saved || hovered || visualFocus || entry.hovered ? 1 : 0.75
                     }
                     Label {
                         id: countLabel
@@ -353,7 +364,7 @@ Rectangle {
                         visible: !panel.browsing
                         text: entry.marked ? "✓" : String(entry.modelData.size ?? "")
                         color: entry.marked ? palette.link : palette.placeholderText
-                        font.pixelSize: 11
+                        font.pixelSize: panel.textSize - 2
                     }
                 }
                 onClicked: {
@@ -366,6 +377,7 @@ Rectangle {
             }
             Label {
                 visible: !list.count
+                font.pixelSize: panel.textSize - 2
                 width: list.width
                 topPadding: 12
                 horizontalAlignment: Text.AlignHCenter
@@ -403,7 +415,7 @@ Rectangle {
         objectName: "attributePopup"
         parent: Overlay.overlay
         x: Math.min(panel.width + 6, parent.width - width - 8)
-        width: 354
+        width: 354 + Math.max(0, panel.textSize - 16) * 18
         height: Math.min(490, parent.height - 16)
         padding: 15
         focus: true
@@ -423,7 +435,7 @@ Rectangle {
             RowLayout {
                 Label {
                     text: panel.attributeLabel(picker.name)
-                    font.pixelSize: 15
+                    font.pixelSize: panel.textSize
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
@@ -437,7 +449,7 @@ Rectangle {
                 Label { text:"–" }
                 UiField { id:high; objectName:"rangeMax"; Layout.fillWidth:true; placeholderText:"Max (" + picker.unit + ")" }
             }
-            Label { visible: !!picker.error; text:picker.error; color:palette.link; font.pixelSize:12 }
+            Label { visible: !!picker.error; text:picker.error; color:palette.link; font.pixelSize: panel.textSize - 2 }
             UiField { id:query; objectName:"valueSearch"; Layout.fillWidth:true; placeholderText:"Find a value" }
             ListView {
                 id: values
@@ -465,7 +477,7 @@ Rectangle {
                     Label {
                         text: modelData.count.toLocaleString(Qt.locale("en_US"),"f",0)
                         color: palette.placeholderText
-                        font.pixelSize: 12
+                        font.pixelSize: panel.textSize - 2
                     }
                 }
             }

@@ -15,7 +15,7 @@ UiDialog {
     onAboutToShow: tabs.currentIndex = 0
 
     component Heading: Label {
-        font.pixelSize: 14
+        font.pixelSize: help.font.pixelSize + 1
         font.weight: Font.DemiBold
     }
     component Paragraph: Label {

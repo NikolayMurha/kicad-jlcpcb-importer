@@ -98,6 +98,7 @@ class Backend(QObject, ProjectTools):
     libraryNameChanged = Signal()
     historyChanged = Signal()
     favoritesChanged = Signal()
+    textSizeChanged = Signal()
     cacheChanged = Signal()
     cacheCleared = Signal()
 
@@ -147,6 +148,26 @@ class Backend(QObject, ProjectTools):
     @Property("QStringList", notify=historyChanged)
     def searchHistory(self):
         return self._history.value(self._history_key, [], type=list)
+
+    @Property(int, notify=textSizeChanged)
+    def textSizeLevel(self):
+        try:
+            level = int(self._history.value("appearance/textSizeLevel", 0))
+        except (TypeError, ValueError):
+            return 0
+        return max(-1, min(2, level))
+
+    @Slot(int, result=bool)
+    def saveTextSize(self, level):
+        if not -1 <= level <= 2:
+            return False
+        self._history.setValue("appearance/textSizeLevel", level)
+        self._history.sync()
+        if self._history.status() != QSettings.NoError:
+            self.result.emit("Error", "Could not save the plugin text size.")
+            return False
+        self.textSizeChanged.emit()
+        return True
 
     @Property("QVariantList", notify=favoritesChanged)
     def favoriteCategories(self):

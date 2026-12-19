@@ -68,7 +68,7 @@ UiDialog {
 
     component Cell: Label {
         property bool heading: false
-        font.pixelSize: heading ? 11 : 12
+        font.pixelSize: panel.font.pixelSize - (heading ? 2 : 1)
         font.weight: heading ? Font.DemiBold : Font.Normal
         color: heading ? palette.placeholderText : palette.text
         textFormat: Text.PlainText
@@ -227,7 +227,7 @@ UiDialog {
                             Cell {
                                 objectName: "libraryHeading"
                                 text: "Library: " + (row.modelData.library || "")
-                                font.pixelSize: 13
+                                font.pixelSize: panel.font.pixelSize
                                 font.weight: Font.DemiBold
                                 Layout.maximumWidth: list.width - 80
                             }
@@ -261,7 +261,7 @@ UiDialog {
         }
         Label {
             color: palette.placeholderText
-            font.pixelSize: 12
+            font.pixelSize: panel.font.pixelSize - 1
             text: "Locks are saved immediately for this project, even if you cancel. Keeping a footprint also keeps its models."
         }
     }

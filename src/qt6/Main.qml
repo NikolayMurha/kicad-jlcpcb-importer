@@ -15,7 +15,10 @@ ApplicationWindow {
     readonly property color secondary: dark ? "#a5a6b1" : "#656775"
     readonly property color positive: dark ? "#59d3a1" : "#167850"
     readonly property color rule: dark ? "#2a2b31" : "#ebebef"
-    font.pixelSize: 13
+    readonly property int textLevel: settings.visible ? settings.textSizeLevel : backend.textSizeLevel
+    readonly property int bodySize: 14 + 2 * textLevel
+    readonly property int extra: Math.max(0, bodySize - 14)
+    font.pixelSize: bodySize
     color: palette.window
     readonly property color surface: dark ? "#191a1f" : "#f8f8fa"
     readonly property color paper: dark ? "#141519" : "#ffffff"
@@ -71,11 +74,11 @@ ApplicationWindow {
     property bool panelOpen: true
     property bool inspectorOpen: !panelOpen || width >= 1220
     property bool showLog: false
-    readonly property int rowHeight: 82
-    readonly property int photoSize: 76
+    readonly property int rowHeight: 82 + extra * 4
+    readonly property int photoSize: rowHeight - 6
     readonly property int photoColumnWidth: photoSize + 12
     readonly property bool placeMode: backend.schematicMode && !backend.placementUnavailable
-    readonly property int identityWidth: photoColumnWidth + (placeMode ? 230 : 190)
+    readonly property int identityWidth: photoColumnWidth + (placeMode ? 246 : 206) + extra * 14
     // The visual column order is independent of the catalog's field order.
     readonly property var parameterColumns: categoryPanel.facets
         .filter(f => !["Manufacturer","Package"].includes(f.name))
@@ -93,9 +96,12 @@ ApplicationWindow {
         {field:4, label:"Type", key:"Library Type", width:80},
         {field:7, label:"Description", key:"Description", width:140}
     ]
-    readonly property int totalWidth: columns.reduce((sum, col) => sum + col.width, 40 + identityWidth)
+    readonly property int totalWidth: columns.reduce((sum, col) => sum + baseWidth(col), 40 + identityWidth)
+    function baseWidth(col) {
+        return Math.round(col.width * (1 + extra / 14))
+    }
     function columnWidth(col) {
-        return col.width + (col.field === 7 ? Math.max(0, results.width - totalWidth) : 0)
+        return baseWidth(col) + (col.field === 7 ? Math.max(0, results.width - totalWidth) : 0)
     }
     property var requested: []
     property string confirmation: ""
@@ -264,8 +270,8 @@ ApplicationWindow {
         readonly property string status: job ? job.status : win.projectParts[code] ? "imported" : "ready"
         readonly property color tint: status === "imported" ? win.positive :
                                       status === "failed" ? (win.dark ? "#ff8989" : "#b42332") : palette.link
-        width: win.placeMode ? 124 : 84
-        height: 21
+        width: (win.placeMode ? 130 : 90) + win.extra * 7
+        height: 21 + win.extra
         padding: 0
         enabled: win.idle && (backend.online || (win.placeMode && status === "imported"))
         hoverEnabled: true
@@ -285,7 +291,7 @@ ApplicationWindow {
                     color: actionButton.tint
                     width: 15
                     height: parent.height
-                    font.pixelSize: 14
+                    font.pixelSize: win.bodySize + 1
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -293,7 +299,7 @@ ApplicationWindow {
                     text: actionButton.text.slice(2)
                     color: win.ink
                     height: parent.height
-                    font.pixelSize: 11
+                    font.pixelSize: win.bodySize - 2
                     verticalAlignment: Text.AlignVCenter
                 }
             }
@@ -317,7 +323,7 @@ ApplicationWindow {
         contentItem: Label {
             text: parent.text
             elide: Text.ElideRight
-            font.pixelSize: 12
+            font.pixelSize: win.bodySize - 1
             font.weight: Font.Medium
             verticalAlignment: Text.AlignVCenter
             color: parent.hovered ? palette.text : secondary
@@ -364,7 +370,7 @@ ApplicationWindow {
         required property int rowIndex
         property color foreground: palette.text
         spacing: 3
-        height: 20
+        height: 20 + win.extra * 1.5
         PartCell {
             objectName: "value-" + line.field
             linkUrl: line.field === "LCSC" && backend.online && line.value ? win.lcscUrl(line.value) : ""
@@ -404,7 +410,7 @@ ApplicationWindow {
         property string glyph
         flat: true
         text: caption
-        display: win.general.hide_button_labels || win.width < 1130 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+        display: win.general.hide_button_labels || win.width < 1130 + win.extra * 54 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
         icon.source: "icons/" + glyph + ".svg"
         icon.width: 20; icon.height: 20
         icon.color: hovered || active ? palette.link : win.ink
@@ -428,7 +434,7 @@ ApplicationWindow {
             Layout.preferredHeight: 52
             spacing: 6
             Image { source: "../../qt-plugin/chip_48.png"; Layout.preferredWidth: 25; Layout.preferredHeight: 25 }
-            Label { text: "JLCPCB Importer"; font.pixelSize: 15; font.weight: Font.DemiBold }
+            Label { text: "JLCPCB Importer"; font.pixelSize: win.bodySize + 2; font.weight: Font.DemiBold }
             Rectangle {
                 Layout.leftMargin: 8; Layout.rightMargin: 8
                 implicitWidth: 1; implicitHeight: 30; color: palette.mid
@@ -450,7 +456,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: "Scope: " + scope + "   ·   Format: " + (general.lib_format === "kicad" ? "KiCad" : "EasyEDA Pro")
                     color: win.secondary
-                    font.pixelSize: 11
+                    font.pixelSize: win.bodySize - 2
                     elide: Text.ElideRight
                 }
                 ToolTip {
@@ -537,7 +543,7 @@ ApplicationWindow {
                 Label {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.right: historyButton.left; anchors.rightMargin: 8
-                    font.pixelSize: 12; color: secondary
+                    font.pixelSize: win.bodySize - 1; color: secondary
                     visible: !keyword.length
                     text: Qt.platform.os === "osx" ? "⌘ K" : "Ctrl K"
                 }
@@ -693,10 +699,11 @@ ApplicationWindow {
                 CategoryPanel {
                     id: categoryPanel
                     objectName: "categoryPanel"
+                    textSize: win.bodySize + 2
                     visible: win.panelOpen
                     maximumPanelWidth: Math.min(Math.floor(win.width * 0.5),
                         win.width - (inspector.visible ? inspector.width + 1 : 0) - 440)
-                    Layout.preferredWidth: boundedWidth(preferredPanelWidth || (win.width < 1150 ? 224 : 260))
+                    Layout.preferredWidth: boundedWidth(preferredPanelWidth || (win.width < 1150 ? 224 : 260) + win.extra * 12)
                     Layout.fillHeight: true
                     bridge: win.backend
                     categories: win.catalog.categories
@@ -730,7 +737,7 @@ ApplicationWindow {
                                     leftPadding: 8
                                     verticalAlignment: Text.AlignVCenter
                                     color: secondary
-                                    font.pixelSize: 12; font.weight: Font.Medium
+                                    font.pixelSize: win.bodySize - 1; font.weight: Font.Medium
                                 }
                                 UiButton {
                                     id: batchImport
@@ -740,7 +747,7 @@ ApplicationWindow {
                                     width: parent.width - 2
                                     height: 25
                                     leftPadding: 2
-                                    font.pixelSize: 11
+                                    font.pixelSize: win.bodySize - 2
                                     visible: backend.online && selection.length > 0
                                     enabled: visible && win.idle
                                     text: "Import (" + selection.length + ")"
@@ -915,9 +922,9 @@ ApplicationWindow {
                                             ToolButton {
                                                 visible: !!row.modelData.pdf
                                                 enabled: backend.online
-                                                height: 21; width: 48; padding: 0
+                                                height: 21 + win.extra; width: 50 + win.extra * 2; padding: 0
                                                 text: "PDF"
-                                                font.pixelSize: 11
+                                                font.pixelSize: win.bodySize - 2
                                                 icon.source: "icons/pdf.svg"
                                                 icon.width: 15; icon.height: 15
                                                 icon.color: "transparent"
@@ -929,9 +936,9 @@ ApplicationWindow {
                                             Label {
                                                 visible: /^(yes|true|compliant|rohs compliant|1)$/i.test(
                                                      String(row.modelData.details.RoHS ?? "").trim())
-                                                height: 21
+                                                height: 21 + win.extra
                                                 verticalAlignment: Text.AlignVCenter
-                                                font.pixelSize: 11
+                                                font.pixelSize: win.bodySize - 2
                                                 color: positive
                                                 text: "RoHS"
                                             }
@@ -960,12 +967,12 @@ ApplicationWindow {
                                         color: (lastKnown && (field === 5 || field === 8)) ? secondary
                                              : field === 6 ? palette.link : field === 7 ? secondary : palette.text
                                         font.weight: field === 5 ? Font.DemiBold : Font.Normal
-                                        font.pixelSize: field === 8 ? 12 : 13
+                                        font.pixelSize: win.bodySize - (field === 8 ? 1 : 0)
                                         Label {
                                             objectName: parent.knownStock ? "stockStatus-" + row.modelData.code : ""
                                             visible: parent.knownStock
-                                            x: 8; y: 31
-                                            font.pixelSize: 12
+                                            x: 8; y: 31 + win.extra * 1.5
+                                            font.pixelSize: win.bodySize - 1
                                             font.weight: Font.Normal
                                             color: !parent.lastKnown && Number(parent.value) > 0 ? positive : secondary
                                             text: parent.lastKnown ? "Last known\n" + parent.lastKnown
@@ -981,7 +988,7 @@ ApplicationWindow {
                         visible: !rows.length; anchors.centerIn:parent; spacing:12
                         Image { source:"../../qt-plugin/chip_48.png"; width:44; height:44; anchors.horizontalCenter:parent.horizontalCenter }
                         Label { anchors.horizontalCenter:parent.horizontalCenter; text: categoryPanel.indexed >= 0 ? "Indexing attributes…" : backend.busy === "Search" ? "Searching…" :
-                            keyword.length || categoryPanel.category ? "No matching parts" : "Find a component";font.pixelSize:19;font.weight:Font.DemiBold }
+                            keyword.length || categoryPanel.category ? "No matching parts" : "Find a component";font.pixelSize: win.bodySize + 6;font.weight:Font.DemiBold }
                         Label { anchors.horizontalCenter:parent.horizontalCenter; text: categoryPanel.indexed >= 0 ? categoryPanel.indexed.toLocaleString(Qt.locale("en_US"),"f",0) + " parts · cached for next time" :
                             keyword.length || categoryPanel.category ? "Adjust your search or filters" : "Choose a category or enter a part number.";color:secondary }
                         UiButton { visible:!keyword.length && !categoryPanel.category;anchors.horizontalCenter:parent.horizontalCenter;text:"Try C1002";onClicked:{keyword.text="C1002";win.search()} }
@@ -996,7 +1003,7 @@ ApplicationWindow {
                     Rectangle { width:parent.width; height:1; color:palette.mid }
                     ColumnLayout {
                         anchors.fill:parent; anchors.margins:16; spacing:10
-                        Label { text:"COMPONENT"; color:secondary; font.letterSpacing:1; font.pixelSize:11; font.weight:Font.DemiBold }
+                        Label { text:"COMPONENT"; color:secondary; font.letterSpacing:1; font.pixelSize: win.bodySize - 2; font.weight:Font.DemiBold }
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 3
@@ -1004,7 +1011,7 @@ ApplicationWindow {
                                 Layout.minimumWidth: 0
                                 elide: Text.ElideRight
                                 text: current ? current.cells[1] || current.code : ""
-                                font.pixelSize: 18; font.weight: Font.DemiBold
+                                font.pixelSize: win.bodySize + 5; font.weight: Font.DemiBold
                             }
                             CopyButton {
                                 objectName: "inspectorCopyMPN"
@@ -1179,10 +1186,10 @@ ApplicationWindow {
             objectName: "statusBar"
             Layout.leftMargin:12; Layout.rightMargin:12; Layout.preferredHeight:26; spacing:6
             Rectangle { implicitWidth:6; implicitHeight:6; radius:3; color:catalog.missing || catalog.label==="Catalog unavailable" || !initialized ? palette.dark : positive }
-            Label { text:catalog.label; color:secondary; font.pixelSize:11 }
+            Label { text:catalog.label; color:secondary; font.pixelSize: win.bodySize - 2 }
             Label {
                 Layout.fillWidth: true
-                font.pixelSize: 11
+                font.pixelSize: win.bodySize - 2
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 textFormat: Text.PlainText

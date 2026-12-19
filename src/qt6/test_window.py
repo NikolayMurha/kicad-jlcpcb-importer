@@ -29,6 +29,58 @@ except ModuleNotFoundError as exc:
 
 @unittest.skipUnless(QGuiApplication and os.getenv("QT_QPA_PLATFORM") == "offscreen", "requires offscreen Qt")
 class WindowTest(unittest.TestCase):
+    def test_plugin_text_size_preview_cancel_and_restart(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
+        backend = Backend(root, True)
+        self.addCleanup(backend.shutdown)
+        backend.library.path = root / "missing.db"
+        engine = QQmlApplicationEngine()
+        engine.setInitialProperties({"backend": backend})
+        engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+        window = engine.rootObjects()[0]
+        panel = window.findChild(QObject, "categoryPanel")
+        settings = window.findChild(QObject, "settings")
+        QTest.qWait(100)
+
+        def click(name):
+            button = settings.findChild(QObject, name)
+            self.assertTrue(button.isVisible() and button.isEnabled(), name)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, button.mapToScene(QPoint(14, 14)).toPoint())
+            QTest.qWait(60)
+
+        settings.edit()
+        QTest.qWait(80)
+        click("pluginTab")
+        self.assertEqual(panel.property("textSize"), 16)
+        click("largerText")
+        click("largerText")
+        self.assertFalse(settings.findChild(QObject, "largerText").isEnabled())
+        self.assertEqual(panel.property("textSize"), 20)
+        self.assertEqual(window.property("bodySize"), 18)
+        self.assertEqual(backend.textSizeLevel, 0)
+        settings.close()
+        QTest.qWait(100)
+        self.assertEqual(panel.property("textSize"), 16)
+        settings.edit()
+        QTest.qWait(80)
+        click("pluginTab")
+        click("smallerText")
+        self.assertFalse(settings.findChild(QObject, "smallerText").isEnabled())
+        click("resetText")
+        self.assertEqual(panel.property("textSize"), 16)
+        click("largerText")
+        settings.save()
+        QTest.qWait(100)
+        self.assertEqual(panel.property("textSize"), 18)
+        self.assertFalse(backend.config.exists())
+        other = Backend(root / "another-project", True)
+        self.addCleanup(other.shutdown)
+        self.assertEqual(other.textSizeLevel, 1)
+        window.close()
+        del window, engine
+
     def test_favorites_shared_across_projects_and_independent_of_history(self):
         with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
             root = Path(temp).resolve()
@@ -146,6 +198,8 @@ class WindowTest(unittest.TestCase):
             settings = window.findChild(QObject, "settings")
             settings.edit()
             QTest.qWait(100)
+            settings.findChild(QObject, "settingsTabs").setProperty("currentIndex", 1)
+            QTest.qWait(50)
             clear = settings.findChild(QObject, "clearPhotoCache")
             self.assertTrue(clear.isEnabled())
             QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, clear.mapToScene(QPoint(12, 12)).toPoint())
@@ -888,7 +942,7 @@ class WindowTest(unittest.TestCase):
         settings = window.findChild(QObject, "settings")
         settings.edit()
         QTest.qWait(80)
-        self.assertFalse(settings.findChild(QObject, "settingsTabs").isVisible())
+        self.assertEqual(settings.findChild(QObject, "settingsTabs").property("count"), 2)
         self.assertFalse(backend.matchingAvailable)
         self.assertLessEqual(settings.property("height"), 500)
         settings.save()

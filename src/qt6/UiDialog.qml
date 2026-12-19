@@ -12,7 +12,7 @@ Dialog {
     }
     header: Label {
         text: dialog.title
-        font.pixelSize: 16
+        font.pixelSize: dialog.font.pixelSize + 3
         font.weight: Font.DemiBold
         leftPadding: 20
         topPadding: 18
