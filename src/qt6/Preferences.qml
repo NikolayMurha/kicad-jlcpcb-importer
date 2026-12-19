@@ -152,7 +152,7 @@ UiDialog {
                         x: 14
                         spacing: 4
                         Label { text: "Category preview"; color: palette.placeholderText; font.pixelSize: panel.font.pixelSize - 1 }
-                        Label { text: "LED Indication - Discrete"; font.pixelSize: panel.font.pixelSize + 2 }
+                        Label { text: "LED Indication - Discrete"; font.pixelSize: panel.font.pixelSize + 1 }
                     }
                 }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: palette.mid }
