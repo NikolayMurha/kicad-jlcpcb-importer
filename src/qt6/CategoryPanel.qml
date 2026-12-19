@@ -12,6 +12,10 @@ Rectangle {
     property var filters: ({})
     property bool browsing: true
     property string expanded: ""
+    property string categoryQuery: ""
+    property var collapsedMatches: []
+    onCategoryQueryChanged: collapsedMatches = []
+    onBrowsingChanged: find.text = browsing ? categoryQuery : ""
     property int indexed: -1
     readonly property string title: subcategory || category
     readonly property var chips: Object.keys(filters).map(key => {
@@ -26,7 +30,7 @@ Rectangle {
     clip: true
     function choose(first, second, refresh = true) {
         browsing = !first
-        find.clear()
+        if (!first) find.clear()
         if (first === category && second === subcategory) return
         filters = first ? bridge.savedFacets(first, second) : ({})
         facets = []
@@ -75,7 +79,7 @@ Rectangle {
             let matches = first.toLowerCase().includes(q)
             let children = categories[first].filter(s => s && (matches || s.toLowerCase().includes(q)))
             if (!matches && !children.length) continue
-            let open = !!q || expanded === first
+            let open = q ? !collapsedMatches.includes(first) : expanded === first
             rows.push({name:first, first, group:children.length > 0, open})
             if (open && children.length) {
                 if (matches) rows.push({name:"All " + first, first, child:true, second:""})
@@ -98,7 +102,7 @@ Rectangle {
                 flat: true
                 onClicked: {
                     if (panel.browsing) panel.choose("", "")
-                    else { panel.expanded = panel.category; panel.browsing = true; find.clear() }
+                    else { panel.expanded = panel.category; panel.browsing = true }
                 }
             }
             Item { Layout.fillWidth: true }
@@ -108,7 +112,7 @@ Rectangle {
                 text: panel.browsing ? "Filters ›" : "Reset"
                 enabled: panel.browsing || panel.chips.length > 0
                 onClicked: {
-                    if (panel.browsing) { panel.browsing = false; find.clear() }
+                    if (panel.browsing) panel.browsing = false
                     else panel.clearAttributes()
                 }
             }
@@ -126,6 +130,7 @@ Rectangle {
         UiField {
             id: find
             objectName: "categorySearch"
+            onTextChanged: if (panel.browsing) panel.categoryQuery = text
             Layout.fillWidth: true
             placeholderText: panel.browsing ? "Find a category" : "Find an attribute"
             rightPadding: 30
@@ -193,8 +198,12 @@ Rectangle {
                 onClicked: {
                     if (!panel.browsing) panel.edit(modelData)
                     else if (modelData.group) {
-                        if (find.text) { panel.expanded = modelData.first; find.clear() }
-                        else panel.expanded = modelData.open ? "" : modelData.first
+                        let first = modelData.first
+                        if (panel.categoryQuery.trim()) {
+                            panel.collapsedMatches = modelData.open
+                                ? panel.collapsedMatches.concat(first)
+                                : panel.collapsedMatches.filter(name => name !== first)
+                        } else panel.expanded = modelData.open ? "" : first
                     } else panel.choose(modelData.first, modelData.second || "")
                 }
             }
