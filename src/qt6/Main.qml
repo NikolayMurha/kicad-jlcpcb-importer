@@ -120,11 +120,15 @@ ApplicationWindow {
         live = ({})
         if (current) backend.refreshQuote(current.code, true)
     }
+    signal closeAccepted()
     onClosing: function(event) {
         if (!idle) {
             event.accepted = false
             notify("Wait for " + backend.busy + " to finish")
-        } else backend.shutdown()
+        } else {
+            closeAccepted()
+            backend.shutdown()
+        }
     }
     function notify(text) {
         status = text

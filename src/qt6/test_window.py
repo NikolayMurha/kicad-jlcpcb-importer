@@ -29,6 +29,46 @@ except ModuleNotFoundError as exc:
 
 @unittest.skipUnless(QGuiApplication and os.getenv("QT_QPA_PLATFORM") == "offscreen", "requires offscreen Qt")
 class WindowTest(unittest.TestCase):
+    def test_activation_and_close_lifecycle(self):
+        from .__main__ import WindowEvents
+
+        app = QGuiApplication.instance() or QGuiApplication([])
+        root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
+        backend = Backend(root, True)
+        self.addCleanup(backend.shutdown)
+        backend.library.path = root / "missing.db"
+        engine = QQmlApplicationEngine()
+        engine.setInitialProperties({"backend": backend})
+        engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+        window = engine.rootObjects()[0]
+        coordinator = Mock()
+        events = WindowEvents(window, backend, coordinator)
+        activate = coordinator.set_activation_callback.call_args.args[0]
+        for _ in range(100):
+            app.processEvents()
+            if not backend.busy:
+                break
+            time.sleep(.01)
+        self.assertFalse(backend.busy)
+        window.hide()
+        activate()
+        self.assertTrue(window.isVisible())
+        window.showMinimized()
+        activate()
+        self.assertEqual(window.windowState(), Qt.WindowNoState)
+        backend._busy = "Import"
+        backend.busyChanged.emit()
+        self.assertFalse(window.close())
+        coordinator.stop_accepting.assert_not_called()
+        backend._busy = ""
+        backend.busyChanged.emit()
+        self.assertTrue(window.close())
+        coordinator.stop_accepting.assert_called_once_with()
+        events.activate.emit()
+        self.assertFalse(window.isVisible())
+        del events, window, engine
+
     def test_plugin_text_size_preview_cancel_and_restart(self):
         app = QGuiApplication.instance() or QGuiApplication([])
         root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
