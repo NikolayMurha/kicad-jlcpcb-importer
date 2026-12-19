@@ -28,6 +28,24 @@ Rectangle {
     signal changed()
     color: palette.window
     clip: true
+    function toggleGroup(first, open, offset) {
+        list.cancelFlick()
+        if (categoryQuery.trim()) {
+            collapsedMatches = open ? collapsedMatches.concat(first)
+                                    : collapsedMatches.filter(name => name !== first)
+        } else expanded = open ? "" : first
+
+        // Closing a sibling above the click can change both the index and the row heights.
+        const index = entries.findIndex(row => row.group && row.first === first)
+        if (index < 0) return
+        list.forceLayout()
+        list.positionViewAtIndex(index, ListView.Center)
+        const anchor = list.itemAtIndex(index)
+        if (anchor) {
+            const bottom = list.originY + list.contentHeight - list.height
+            list.contentY = Math.max(list.originY, Math.min(anchor.y - offset, bottom))
+        }
+    }
     function choose(first, second, refresh = true) {
         browsing = !first
         if (!first) find.clear()
@@ -144,7 +162,6 @@ Rectangle {
         }
         ListView {
             id: list
-            onModelChanged: positionViewAtBeginning()
             objectName: "categoryList"
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -161,7 +178,7 @@ Rectangle {
                 objectName: "facet-" + modelData.name
                 enabled: panel.browsing || panel.bridge.busy !== "Search"
                 width: list.width - 7
-                height: Math.max(33, line.implicitHeight + 12)
+                height: Math.max(33, nameLabel.implicitHeight + 12)
                 hoverEnabled: true
                 leftPadding: modelData.child ? 25 : 6
                 rightPadding: 6
@@ -169,18 +186,18 @@ Rectangle {
                     radius: 5
                     color: entry.marked ? palette.alternateBase : entry.hovered ? palette.midlight : "transparent"
                 }
-                contentItem: RowLayout {
-                    id: line
-                    spacing: 6
+                contentItem: Item {
                     Label {
+                        anchors.verticalCenter: parent.verticalCenter
                         visible: !!entry.modelData.group
                         text: entry.modelData.open ? "⌄" : "›"
                         color: palette.placeholderText
-                        Layout.preferredWidth: 11
                     }
                     Label {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
+                        id: nameLabel
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: entry.modelData.group ? 17 : 0
+                        width: Math.max(0, entry.availableWidth - x - (countLabel.visible ? countLabel.implicitWidth + 6 : 0))
                         text: entry.modelData.name
                         textFormat: Text.PlainText
                         font.pixelSize: 12
@@ -189,6 +206,9 @@ Rectangle {
                         wrapMode: Text.Wrap
                     }
                     Label {
+                        id: countLabel
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
                         visible: !panel.browsing
                         text: entry.marked ? "✓" : String(entry.modelData.size ?? "")
                         color: entry.marked ? palette.link : palette.placeholderText
@@ -197,14 +217,9 @@ Rectangle {
                 }
                 onClicked: {
                     if (!panel.browsing) panel.edit(modelData)
-                    else if (modelData.group) {
-                        let first = modelData.first
-                        if (panel.categoryQuery.trim()) {
-                            panel.collapsedMatches = modelData.open
-                                ? panel.collapsedMatches.concat(first)
-                                : panel.collapsedMatches.filter(name => name !== first)
-                        } else panel.expanded = modelData.open ? "" : first
-                    } else panel.choose(modelData.first, modelData.second || "")
+                    else if (modelData.group)
+                        panel.toggleGroup(modelData.first, modelData.open, entry.mapToItem(list, 0, 0).y)
+                    else panel.choose(modelData.first, modelData.second || "")
                 }
             }
             Label {

@@ -256,6 +256,35 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(results.property("count"), 2)
         click("remove-Resistance")
         self.assertEqual(results.property("count"), 4)
+
+        click("clearCategory")
+        panel = window.findChild(QObject, "categoryPanel")
+        groups = {f"Group {i:02}": ["A", "B"] for i in range(80)}
+        groups["Group 39 with a long name wrapping onto several lines"] = groups.pop("Group 39")
+        panel.setProperty("categories", groups)
+
+        def toggle_in_place(name):
+            item = find(tree, name)
+            self.assertIsNotNone(item, name)
+            offset = item.mapToItem(tree, QPoint(0, 0)).y()
+            self.assertTrue(0 < offset < tree.height() - item.height())
+            click(name)
+            item = find(tree, name)
+            self.assertIsNotNone(item, name)
+            self.assertAlmostEqual(item.mapToItem(tree, QPoint(0, 0)).y(), offset, delta=1)
+
+        settle()
+        tree.setProperty("contentY", 1240)
+        settle()
+        toggle_in_place("facet-Group 40")
+        toggle_in_place("facet-Group 41")  # Also closes Group 40 above the click.
+        toggle_in_place("facet-Group 41")
+        search.setProperty("text", "Group")
+        settle()
+        tree.setProperty("contentY", 1240)
+        settle()
+        toggle_in_place("facet-Group 10")
+        toggle_in_place("facet-Group 10")
         self.assertFalse(warnings, warnings)
         window.close()
         del window, engine
