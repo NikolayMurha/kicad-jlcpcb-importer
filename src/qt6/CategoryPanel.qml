@@ -154,6 +154,7 @@ Rectangle {
                 for (let f of favorites)
                     rows.push({name:f.second || f.first, first:f.first, second:f.second, child:true, shortcut:true})
             }
+            rows[rows.length - 1].endsFavorites = true
         }
         for (let first of Object.keys(categories).sort()) {
             let matches = first.toLowerCase().includes(q)
@@ -305,7 +306,18 @@ Rectangle {
                             (modelData.shortcut ? "shortcut-" : "facet-") + modelData.name
                 enabled: panel.browsing || panel.bridge.busy !== "Search"
                 width: list.width - 7
-                height: Math.max(36, nameLabel.implicitHeight + 12)
+                bottomInset: modelData.endsFavorites ? 10 : 0
+                bottomPadding: topPadding + bottomInset
+                height: Math.max(36, nameLabel.implicitHeight + 12) + bottomInset
+                Rectangle {
+                    objectName: "favoritesDivider"
+                    visible: !!entry.modelData.endsFavorites
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 4
+                    width: parent.width
+                    height: 1
+                    color: entry.palette.mid
+                }
                 hoverEnabled: true
                 ToolTip.visible: hovered && !star.hovered && (modelData.shortcut && !!modelData.second ||
                                  !panel.browsing && panel.attributeLabel(modelData.name) !== modelData.name)
