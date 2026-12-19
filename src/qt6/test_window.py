@@ -206,9 +206,15 @@ class WindowTest(unittest.TestCase):
         settle()
         search = window.findChild(QObject, "categorySearch")
         tree = window.findChild(QObject, "categoryList")
+        panel = window.findChild(QObject, "categoryPanel")
+        panel.setProperty("categoryCounts", {"Passives": {"": 1249, "Resistors": 1234}})
         search.setProperty("text", "Resist")
         settle()
         self.assertEqual(tree.property("count"), 3)
+        for name, label in (("Passives", "Passives (1,249)"), ("Resistors", "Resistors (1,234)"),
+                            ("Resistors - arrays", "Resistors - arrays")):
+            row = find(tree, "facet-" + name)
+            self.assertIn(label, [item.property("text") for item in row.property("contentItem").childItems()])
         click("facet-Passives")
         self.assertEqual(search.property("text"), "Resist")
         self.assertEqual(tree.property("count"), 1)
@@ -258,7 +264,6 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(results.property("count"), 4)
 
         click("clearCategory")
-        panel = window.findChild(QObject, "categoryPanel")
         groups = {f"Group {i:02}": ["A", "B"] for i in range(80)}
         groups["Group 39 with a long name wrapping onto several lines"] = groups.pop("Group 39")
         panel.setProperty("categories", groups)

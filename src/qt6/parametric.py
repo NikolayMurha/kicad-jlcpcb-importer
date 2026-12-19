@@ -15,6 +15,7 @@ import zlib
 
 import numpy as np
 
+from ..core.database_compat import has_parametric_index
 from ..core.part_search import build_parts_search_query
 
 ALIASES = {
@@ -159,10 +160,7 @@ class CategoryIndex:
 
     def _embedded(self, db, category, subcategory, cancel):
         """Load the optional SQL index in batches instead of parsing each part's JSON."""
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='build_meta'").fetchone():
-            return False
-        version = db.execute("SELECT value FROM build_meta WHERE key='parametric_schema'").fetchone()
-        if version != ("1",):
+        if not has_parametric_index(db):
             return False
 
         categories = db.execute("""SELECT id, part_count FROM attribute_categories

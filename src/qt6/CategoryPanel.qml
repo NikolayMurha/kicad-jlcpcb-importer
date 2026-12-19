@@ -6,6 +6,7 @@ Rectangle {
     id: panel
     required property var bridge
     required property var categories
+    required property var categoryCounts
     property var facets: []
     property string category: ""
     property string subcategory: ""
@@ -198,7 +199,12 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         x: entry.modelData.group ? 17 : 0
                         width: Math.max(0, entry.availableWidth - x - (countLabel.visible ? countLabel.implicitWidth + 6 : 0))
-                        text: entry.modelData.name
+                        text: {
+                            const row = entry.modelData
+                            const count = panel.categoryCounts[row.first]?.[row.second || ""]
+                            return count === undefined ? row.name
+                                : row.name + " (" + count.toLocaleString(Qt.locale("en_US"), "f", 0) + ")"
+                        }
                         textFormat: Text.PlainText
                         font.pixelSize: 12
                         font.weight: entry.marked || entry.modelData.group ? Font.DemiBold : Font.Normal

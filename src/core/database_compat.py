@@ -47,6 +47,12 @@ def check_download(request, base_url: str) -> dict | None:
     return None
 
 
+def has_parametric_index(db: sqlite3.Connection) -> bool:
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='build_meta'").fetchone():
+        return False
+    return db.execute("SELECT value FROM build_meta WHERE key='parametric_schema'").fetchone() == ("1",)
+
+
 def validate_database(path: Path) -> None:
     """Check the file independently of the manifest before any use or replacement."""
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .catalog_download import download_full_catalog
 from .database_age import stale_install_date
-from .database_compat import check_download, validate_database
+from .database_compat import check_download, has_parametric_index, validate_database
 from .helpers import natural_sort_collation
 from .part_search import SEARCH_COLUMNS, build_parts_search_query, parse_lcsc_ids
 from .price import price_for_quantity
@@ -32,14 +32,24 @@ class Catalog:
             return dict(label="Download catalog to search", categories={}, missing=True)
         validate_database(self.path)
         categories = {}
+        counts = {}
         with self.connect() as db:
             count, date = db.execute("SELECT partcount, date FROM meta").fetchone()
             for first, second in db.execute('SELECT "First Category", "Second Category" FROM categories ORDER BY 1, 2'):
                 if first:
                     categories.setdefault(first, []).append(second or "")
+            if has_parametric_index(db):
+                for first, second, n in db.execute("SELECT category, subcategory, part_count FROM attribute_categories"):
+                    if first:
+                        # The empty subcategory selects the entire parent, including uncategorized parts.
+                        group = counts.setdefault(first, {"": 0})
+                        group[""] += n
+                        if second:
+                            group[second] = n
         self.ready = True
         suffix = " · Update recommended" if stale_install_date(str(self.path)) else ""
-        return dict(label=f"{count or 0:,} parts · {date or '—'}{suffix}", categories=categories)
+        return dict(label=f"{count or 0:,} parts · {date or '—'}{suffix}", categories=categories,
+                    categoryCounts=counts)
 
     def search(self, params, cancelled=None, *, quotes=(), row_ids=None):
         query, args = build_parts_search_query(

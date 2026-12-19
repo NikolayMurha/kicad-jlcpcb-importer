@@ -114,6 +114,24 @@ class ParametricTest(unittest.TestCase):
         self.assertTrue(second.exists())
         self.assertEqual(other.read_bytes(), b"untouched")
 
+    def test_category_counts_include_direct_parts_and_ignore_unavailable_indexes(self):
+        self.assertEqual(self.catalog.info()["categoryCounts"], {})
+        with closing(sqlite3.connect(self.catalog.path)) as db, db:
+            db.executescript("""
+                CREATE TABLE build_meta(key TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO build_meta VALUES ('parametric_schema', '1');
+                CREATE TABLE attribute_categories(id, category, subcategory, part_count);
+                INSERT INTO attribute_categories VALUES (1, 'Passives', 'Resistors', 1234),
+                    (2, 'Passives', 'Resistors - arrays', 10), (3, 'Passives', '', 5),
+                    (4, 'Active', 'Diodes', 0);
+            """)
+        counts = self.catalog.info()["categoryCounts"]
+        self.assertEqual(counts["Passives"], {"": 1249, "Resistors": 1234, "Resistors - arrays": 10})
+        self.assertEqual(counts["Active"], {"": 0, "Diodes": 0})
+        with closing(sqlite3.connect(self.catalog.path)) as db, db:
+            db.execute("UPDATE build_meta SET value='2'")
+        self.assertEqual(self.catalog.info()["categoryCounts"], {})
+
     def test_embedded_index_without_local_cache(self):
         with closing(sqlite3.connect(self.catalog.path)) as db, db:
             db.executescript("""

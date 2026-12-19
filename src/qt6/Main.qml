@@ -688,6 +688,7 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     bridge: win.backend
                     categories: win.catalog.categories
+                    categoryCounts: win.catalog.categoryCounts || ({})
                     onChanged: {
                         if (win.initialized) win.search()
                     }
