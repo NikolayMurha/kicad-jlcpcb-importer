@@ -476,17 +476,21 @@ Rectangle {
                 delegate: RowLayout {
                     required property var modelData
                     width: values.width - 10
-                    height: 32
+                    height: Math.max(32, option.implicitHeight)
                     UiCheck {
+                        id: option
                         objectName: "value-" + modelData.label
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         text: modelData.label
                         checked: picker.chosen.includes(modelData.label)
-                        hoverEnabled: true
-                        ToolTip.visible: hovered && implicitWidth > width
-                        ToolTip.delay: 500
-                        ToolTip.text: text
+                        contentItem: Label {
+                            leftPadding: option.indicator.width + option.spacing
+                            text: option.text
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            verticalAlignment: Text.AlignVCenter
+                        }
                         onClicked: picker.chosen = checked ? picker.chosen.concat(text) : picker.chosen.filter(x=>x!==text)
                     }
                     Label {
