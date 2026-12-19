@@ -483,7 +483,9 @@ Rectangle {
                         Layout.minimumWidth: 0
                         text: modelData.label
                         checked: picker.chosen.includes(modelData.label)
-                        ToolTip.visible: hovered
+                        hoverEnabled: true
+                        ToolTip.visible: hovered && implicitWidth > width
+                        ToolTip.delay: 500
                         ToolTip.text: text
                         onClicked: picker.chosen = checked ? picker.chosen.concat(text) : picker.chosen.filter(x=>x!==text)
                     }
