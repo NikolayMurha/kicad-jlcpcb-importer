@@ -2,32 +2,69 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager, ExitStack
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 
 from .kicad_ipc import KicadIpcProvider, ProjectContext
+from .kicad_lifecycle import local_ipc_path
 from .sym_lib_reader import list_symbols_kicad_lcsc_ids, parse_lib_table, resolve_uri
 
 
-def project_symbols(project: Path):
-    """Yield the LCSC ID, KiCad library identifier and source file for each project symbol."""
+def _libraries(project: Path):
     table = project / "sym-lib-table"
     for alias, kind, uri in parse_lib_table(table):
         if kind not in ("KiCad", "KiCad_Sym"):
             continue
-        path = Path(resolve_uri(uri, project, table.parent))
+        yield alias, Path(resolve_uri(uri, project, table.parent))
+
+
+def project_symbols(project: Path):
+    """Yield the LCSC ID, KiCad library identifier and source file for each project symbol."""
+    for alias, path in _libraries(project):
         for name, part in list_symbols_kicad_lcsc_ids(path):
             yield part, f"{alias}:{name}", path
 
 
 def project_symbol(project: Path, code: str, target: Path) -> tuple[str, Path] | None:
     """Prefer the configured library if the part exists in several libraries."""
-    matches = [(ref, path) for part, ref, path in project_symbols(project) if part == code]
-    preferred = [item for item in matches if item[1].resolve() == target.resolve()] or matches
-    if len(preferred) > 1:
-        raise ValueError(f"Multiple symbols match {code}. Select the correct library in Settings.")
-    return preferred[0] if preferred else None
+    target = target.resolve()
+    libraries = [(alias, path, path.resolve() == target) for alias, path in _libraries(project)]
+    for preferred in (True, False):
+        matches = [(f"{alias}:{name}", path) for alias, path, selected in libraries if selected == preferred
+                   for name, part in list_symbols_kicad_lcsc_ids(path) if part == code]
+        if len(matches) > 1:
+            raise ValueError(f"Multiple symbols match {code}. Select the correct library in Settings.")
+        if matches:
+            return matches[0]
+    return None
+
+
+@contextmanager
+def _stage_client(cli, root, timeout_ms):
+    """Keep the helper socket short enough for macOS even with a long TMPDIR."""
+    from kipy import KiCad
+    from kipy.server import KiCadServer
+
+    with ExitStack() as stack:
+        socket = root / "api"
+        if os.name == "posix" and len(os.fsencode(socket)) > 103:
+            editor = local_ipc_path(os.environ.get("KICAD_API_SOCKET", ""))
+            if not editor or not editor.is_absolute():
+                raise RuntimeError("KiCad IPC path too long. Use a shorter temporary directory.")
+            folder = stack.enter_context(TemporaryDirectory(dir=editor.parent, prefix="jlc-"))
+            socket = Path(folder) / "api"
+            if len(os.fsencode(socket)) > 103:
+                raise RuntimeError("KiCad IPC path too long. Use a shorter temporary directory.")
+        server = KiCadServer(cli, socket_path=str(socket))
+        stack.callback(server.stop)
+        server.start()
+        server.wait_for_ready(timeout_s=8)
+        with KiCad(socket_path=server.socket_url, kicad_token="", timeout_ms=timeout_ms) as client:
+            yield client
 
 
 def placement_point(items):
@@ -93,7 +130,6 @@ class SchematicIpcProvider(KicadIpcProvider):
         Let the matching KiCad CLI read that library into an isolated sheet.
         Only the resulting instance and its definition go to the real editor.
         """
-        from kipy import KiCad
         from kipy.kicad import DocumentType
         from kipy.proto.common.types.library_types_pb2 import LT_SYMBOL, LTS_PROJECT
 
@@ -107,11 +143,11 @@ class SchematicIpcProvider(KicadIpcProvider):
                 f'(uri {uri})(options "")(descr "")))',
                 encoding="utf8",
             )
-            with KiCad(headless=True, kicad_token="", kicad_cli_path=self.get_kicad_cli_path(),
-                       timeout_ms=self.timeout_ms) as temp:
+            with _stage_client(self.get_kicad_cli_path(), root, self.timeout_ms) as temp:
                 temp.create_document(str(root / "Stage.kicad_sch"), DocumentType.DOCTYPE_SCHEMATIC)
+                # The 10.99 CLI doesn't implement ReloadLibrary.
                 temp.load_all_libraries(LT_SYMBOL)
-                temp.wait_for_libraries(LT_SYMBOL, scope=LTS_PROJECT, timeout_s=10)
+                temp.wait_for_libraries(LT_SYMBOL, scope=LTS_PROJECT, timeout_s=10, interval_ms=100)
                 # Force enumeration before lookup on builds returning LLS_INVALID during loading.
                 if not any(str(item) == ref for item in temp.get_library_symbols([alias])):
                     raise RuntimeError(f"KiCad could not read {ref} from {path.name}.")
@@ -119,30 +155,59 @@ class SchematicIpcProvider(KicadIpcProvider):
                 symbol.proto.ClearField("path")
                 return symbol
 
-    def place(self, ref, path, document, code):
+    def _editor_has_symbol(self, ref, refresh):
+        from kipy.proto.common.types.library_types_pb2 import LT_SYMBOL, LTS_PROJECT, LLS_LOADED, LLS_LOADING
+
+        alias = ref.split(":", 1)[0]
+        client = self.client
+
+        def library():
+            rows = client.get_library_statuses(LT_SYMBOL, scope=LTS_PROJECT)
+            return next((row for row in rows if row.nickname == alias), None)
+
+        def contains_symbol():
+            return any(str(item) == ref for item in client.get_library_symbols([alias]))
+
+        row = library()
+        if row is None:
+            return False
+        if not refresh and row.status == LLS_LOADED and contains_symbol():
+            return True
+        client.reload_library(LT_SYMBOL, LTS_PROJECT, [alias])
+        # Unrelated project libraries may still be loading.
+        deadline = monotonic() + 10
+        row = library()
+        while row and row.status == LLS_LOADING:
+            if monotonic() >= deadline:
+                raise TimeoutError(f"KiCad timed out loading {alias}. No symbol was placed.")
+            sleep(0.1)
+            row = library()
+        return row is not None and contains_symbol()
+
+    def place(self, ref, path, document, code, *, refresh, report):
         from kipy.common_types import SheetPath
         from kipy.errors import ConnectionError as KiCadConnectionError
         from kipy.geometry import Vector2
-        from kipy.proto.common.types.library_types_pb2 import LT_SYMBOL, LTS_PROJECT
 
         client = self.client
+        report(f"Loading {ref} in KiCad…")
         sheet = client.get_schematic()
         if document.HasField("sheet_path"):
             sheet = sheet.for_sheet(SheetPath(document.sheet_path))
-        alias = ref.split(":", 1)[0]
-        loaded = any(row.nickname == alias for row in client.get_library_statuses(LT_SYMBOL, scope=LTS_PROJECT))
-        if loaded:
-            client.reload_library(LT_SYMBOL, LTS_PROJECT, [alias])
-            client.wait_for_libraries(LT_SYMBOL, scope=LTS_PROJECT, timeout_s=10)
-            loaded = any(str(item) == ref for item in client.get_library_symbols([alias]))
+        loaded = self._editor_has_symbol(ref, refresh)
         x, y = placement_point(sheet.get_items())
         position = Vector2.from_xy_mm(x, y)
-        staged = None if loaded else self._stage_symbol(ref, path, position)
-        fields = client.get_library_symbol(ref, document).fields if loaded else staged.user_fields
+        if loaded:
+            fields = client.get_library_symbol(ref, document).fields
+        else:
+            report(f"Preparing {ref} with KiCad CLI…")
+            staged = self._stage_symbol(ref, path, position)
+            fields = staged.user_fields
         if not any(field.text.value.strip().upper() == code for field in fields):
             raise RuntimeError(f"KiCad's definition of {ref} does not match {code}. Reopen the project.")
         if self.check_project() != document:
             raise RuntimeError("The active sheet changed. Return to the intended sheet and click Place.")
+        report(f"Placing {ref} on the schematic…")
         # Never retry a failed insertion. A lost response could otherwise duplicate a symbol.
         try:
             symbol = (sheet.place_symbol_from_library(ref, position) if loaded
@@ -154,6 +219,7 @@ class SchematicIpcProvider(KicadIpcProvider):
         message = f"Placed {ref} at ({x:g}, {y:g}) mm"
         if symbol.reference.endswith("?"):
             message += " · Annotation required"
+        report(f"Placed {ref} · Selecting symbol…")
         try:
             sheet.clear_selection()
             selected = sheet.add_to_selection([symbol])

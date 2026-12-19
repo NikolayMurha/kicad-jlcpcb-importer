@@ -88,6 +88,7 @@ class Backend(QObject, ProjectTools):
     result = Signal(str, "QVariant")
     message = Signal(str)
     progress = Signal(float)
+    placementStage = Signal(str)
     indexing = Signal(int)
     partState = Signal(str, str, str)
     quoteReady = Signal(str, "QVariantMap")
@@ -615,13 +616,18 @@ class Backend(QObject, ProjectTools):
             raise RuntimeError(self.placementUnavailable)
         if parse_lcsc_ids(code) != [code]:
             raise ValueError("Choose a single LCSC part.")
+        report = self.placementStage.emit
+        report(f"Checking project for {code}…")
         document = self.schematic.check_project()
         target = Path(self.libraryPath)
         found = project_symbol(self.project_path, code, target)
-        if not found and import_missing and self.online:
+        importing = not found and import_missing and self.online
+        if importing:
+            report(f"Importing {code}…")
             result = self._import_results([code])[0]
             if not result["ok"]:
                 raise RuntimeError(result["error"])
+            report(f"Imported {code} · Reading symbol library…")
             found = project_symbol(self.project_path, code, target)
         if not found:
             error = f"No project symbol found for {code}. Check the library table and import settings."
@@ -629,7 +635,7 @@ class Backend(QObject, ProjectTools):
             raise RuntimeError(error)
         ref, path = found
         self.partState.emit(code, "imported", "")
-        return self.schematic.place(ref, path, document, code)
+        return self.schematic.place(ref, path, document, code, refresh=importing, report=report)
 
     def _import_results(self, codes):
         if self.schematic is not None:

@@ -68,6 +68,15 @@ ApplicationWindow {
     property var images: ({})
     property string pdf: live.pdf || (current ? current.pdf : "")
     property string status: "Ready"
+    property string placementStage: ""
+    property int placementSeconds: 0
+    Timer {
+        running: backend.busy === "Place"
+        interval: 1000
+        repeat: true
+        onTriggered: win.placementSeconds++
+        onRunningChanged: if (!running) win.placementSeconds = 0
+    }
     property string sortKey: "LCSC Part"
     property bool descending: false
     property bool idle: backend.busy === ""
@@ -199,7 +208,12 @@ ApplicationWindow {
             win.importStatesChanged()
         }
         function onIndexing(count) { categoryPanel.indexed = count }
-        function onProgress(value) { progress.value = value }
+        function onProgress(value) { progress.value = backend.busy === "Place" ? 0 : value }
+        function onPlacementStage(text) {
+            win.placementStage = text
+            logArea.append(text)
+        }
+        function onBusyChanged() { win.placementStage = "" }
         function onCacheCleared() {
             preview.reset()
             images = {}
@@ -1199,10 +1213,12 @@ ApplicationWindow {
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 textFormat: Text.PlainText
-                text: idle ? status.replace(/\s*\n\s*/g, " · ") : backend.busy + "…" + (progress.value > 0 ? " " + Math.round(progress.value) + "%" : "")
+                text: idle ? status.replace(/\s*\n\s*/g, " · ") :
+                      placementStage ? placementStage + (placementSeconds ? " · " + placementSeconds + " s" : "") :
+                      backend.busy + "…" + (progress.value > 0 ? " " + Math.round(progress.value) + "%" : "")
                 leftPadding: 12
                 ToolTip.visible: statusHover.hovered && truncated
-                ToolTip.text: win.status
+                ToolTip.text: text
                 HoverHandler { id: statusHover }
             }
         }

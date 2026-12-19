@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import time
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 from zipfile import ZipFile
 
 from ..core.standalone import load_settings
@@ -147,6 +147,8 @@ class WindowTest(unittest.TestCase):
             target = Path(backend.libraryPath)
             resolved = ("Project:DemoRes", target)
             args = dict(code="C1002", importMissing=True)
+            stages = []
+            backend.placementStage.connect(stages.append)
             with patch("src.core.schematic_ipc.project_symbol", side_effect=[None, resolved, resolved]), \
                     patch.object(backend, "_import_results", return_value=[{"ok": True}]) as import_parts:
                 backend._perform("Place", args)
@@ -154,8 +156,11 @@ class WindowTest(unittest.TestCase):
                 backend._perform("Place", dict(args, importMissing=False))
                 import_parts.assert_called_once_with(["C1002"])
                 self.assertEqual(provider.place.call_args_list, [
-                    call(*resolved, provider.check_project.return_value, "C1002")
-                ] * 2)
+                    call(*resolved, provider.check_project.return_value, "C1002", refresh=True, report=ANY),
+                    call(*resolved, provider.check_project.return_value, "C1002", refresh=False, report=ANY),
+                ])
+                self.assertEqual(stages.count("Importing C1002…"), 1)
+                self.assertIn("Imported C1002 · Reading symbol library…", stages)
 
     def test_failed_import_never_places(self):
         with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
