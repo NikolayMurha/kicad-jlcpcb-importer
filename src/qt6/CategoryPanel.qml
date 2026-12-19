@@ -209,7 +209,24 @@ Rectangle {
             clip: true
             model: panel.entries
             spacing: 2
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: ScrollBar { id: categoryScroll; objectName: "categoryScroll" }
+            onModelChanged: scrollLetter.active = false
+            onContentYChanged: {
+                if (!panel.browsing || (!movingVertically && !categoryScroll.pressed)) return
+                if (categoryScroll.pressed || Math.abs(verticalVelocity) >= 850 || scrollLetter.active)
+                    Qt.callLater(showLetter)
+            }
+            function showLetter() {
+                if (!panel.browsing || !visible) return
+                // Rows wrap, so use the first visible item, not an estimated row height.
+                const index = indexAt(1, Math.max(originY, contentY) + spacing)
+                const group = panel.entries[index]?.first
+                if (!group) return
+                scrollLetter.text = group.charAt(0).toUpperCase()
+                scrollLetter.active = true
+                letterTimeout.restart()
+            }
+            Timer { id: letterTimeout; interval: 550; onTriggered: scrollLetter.active = false }
             delegate: ItemDelegate {
                 id: entry
                 required property var modelData
@@ -281,6 +298,29 @@ Rectangle {
                 text: panel.indexed >= 0 ? "Indexing attributes…" : panel.bridge.busy === "Search" ? "Searching…" : "No matches"
             }
         }
+    }
+
+    Label {
+        id: scrollLetter
+        objectName: "categoryScrollLetter"
+        parent: list
+        property bool active: false
+        z: 2
+        anchors.right: parent.right
+        anchors.rightMargin: categoryScroll.width + 6
+        y: Math.max(0, Math.min(list.height - height, categoryScroll.y +
+            (categoryScroll.visualPosition + categoryScroll.visualSize / 2) * categoryScroll.height - height / 2))
+        width: 38
+        height: 38
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        font.pixelSize: 21
+        font.weight: Font.DemiBold
+        color: palette.highlightedText
+        background: Rectangle { radius: 10; color: palette.highlight }
+        visible: panel.browsing && opacity > 0
+        opacity: active ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 120 } }
     }
 
     Popup {
