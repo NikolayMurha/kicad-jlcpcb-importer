@@ -78,7 +78,7 @@ ApplicationWindow {
     // The visual column order is independent of the catalog's field order.
     readonly property var parameterColumns: categoryPanel.facets
         .filter(f => !["Manufacturer","Package"].includes(f.name))
-        .slice(0, 4).map(f => ({field: -1, key: f.name, label:f.name, width:130}))
+        .slice(0, 4).map(f => ({field: -1, key: f.name, label:categoryPanel.attributeLabel(f.name), width:130}))
     readonly property var makerColumn: ({field:6, label:"Manufacturer", key:"Manufacturer", width:134})
     readonly property var columns: [
         ...(categoryPanel.category ? [] : [makerColumn]),
@@ -773,6 +773,8 @@ ApplicationWindow {
                                     field: modelData.key
                                     objectName: "sort-" + field
                                     caption: modelData.label
+                                    ToolTip.visible: hovered && contentItem.truncated
+                                    ToolTip.text: caption
                                 }
                             }
                         }

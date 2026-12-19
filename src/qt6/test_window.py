@@ -170,6 +170,9 @@ class WindowTest(unittest.TestCase):
         self.addCleanup(backend.shutdown)
         backend.library.path = root / "test.db"
         sample(backend.library.path)
+        with closing(sqlite3.connect(backend.library.path)) as db, db:
+            db.execute("""UPDATE parts SET Attributes=json_set(Attributes, '$.packaging_num', 500)
+                          WHERE [LCSC Part]='C1000'""")
         engine = QQmlApplicationEngine()
         warnings = []
         engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
@@ -224,6 +227,20 @@ class WindowTest(unittest.TestCase):
         click("facet-Resistors")
         self.assertEqual(search.property("text"), "")
         self.check_category_width(window, backend)
+        for term in ("packaging_num", "pieces per package"):
+            search.setProperty("text", term)
+            settle()
+            self.assertEqual(tree.property("count"), 1)
+            row = find(tree, "facet-packaging_num")
+            self.assertIn("Pieces per Package", [i.property("text") for i in row.property("contentItem").childItems()])
+        click("facet-packaging_num")
+        click("value-500")
+        click("applyFacet")
+        self.assertEqual(results.property("count"), 1)
+        self.assertIn("Pieces per Package · 500", find(window.contentItem(), "remove-packaging_num").property("text"))
+        self.assertIn("packaging_num", backend.savedFacets("Passives", "Resistors"))
+        click("remove-packaging_num")
+        self.assertEqual(results.property("count"), 4)
         search.setProperty("text", "Power")
         click("browseCategories")
         self.assertEqual(search.property("text"), "Resist")

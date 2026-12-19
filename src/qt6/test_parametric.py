@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from ..core.catalog import Catalog
 from ..importers.test_unzip_parts import _make_database
-from .parametric import CategoryIndex, bounds
+from .parametric import CategoryIndex, attribute_labels, bounds
 
 
 def sample(path):
@@ -37,6 +37,16 @@ def sample(path):
 
 
 class ParametricTest(unittest.TestCase):
+    def test_attribute_labels(self):
+        expected = {
+            "moq": "Minimum Order Quantity (MOQ)", "number": "LCSC Part Number",
+            "order_multiple": "Order Multiple", "packaging_num": "Pieces per Package",
+            "rohs": "RoHS Compliance", "title": "Product Name",
+            "input_voltage": "Input Voltage", "Forward Voltage (VF)": "Forward Voltage (VF)",
+            "Power": "Power", "power": "power",
+        }
+        self.assertEqual(attribute_labels([*expected, "moq"]), expected)
+
     def setUp(self):
         temp = TemporaryDirectory(dir=".")
         self.addCleanup(temp.cleanup)

@@ -35,6 +35,48 @@ SCALAR = re.compile(r"±?([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*([pnuµμmkKMG]?)(Ω|o
 LIMIT = 1000
 CACHE_BYTES = 256 * 1024 * 1024
 
+# These are display names only. Saved filters and both indexes use the original keys.
+ATTRIBUTE_LABELS = {
+    "moq": "Minimum Order Quantity (MOQ)",
+    "number": "LCSC Part Number",
+    "order_multiple": "Order Multiple",
+    "packaging": "Packaging Type",
+    "packaging_num": "Pieces per Package",
+    "packaging_unit": "Packaging Unit",
+    "sell_unit": "Sales Unit",
+    "quantity": "LCSC Stock",
+    "quantity1": "LCSC Quantity 1",
+    "quantity3": "LCSC Quantity 3",
+    "whs-hk": "Warehouse Stock (HK)",
+    "whs-js": "Warehouse Stock (JS)",
+    "whs-zh": "Warehouse Stock (ZH)",
+    "rohs": "RoHS Compliance",
+    "isPreSale": "Preorder",
+    "title": "Product Name",
+    "Material_ Shell": "Shell Material",
+    "Output_ type": "Output Type",
+    "mpn": "MPN",
+    "id": "ID",
+    "url": "URL",
+    "lcsc": "LCSC",
+}
+
+
+def attribute_labels(names):
+    labels = {}
+    for name in names:
+        if name in ATTRIBUTE_LABELS:
+            label = ATTRIBUTE_LABELS[name]
+        elif re.fullmatch(r"[a-z][a-z0-9 _-]*", name):
+            label = " ".join(word if word in {"and", "of", "per"} else word.capitalize()
+                             for word in name.replace("_", " ").split())
+        else:
+            label = name
+        labels[name] = label
+    # Some categories have distinct fields such as "Power" and "power".
+    duplicates = Counter(labels.values())
+    return {key: label if duplicates[label] == 1 else key for key, label in labels.items()}
+
 
 def scalar(text):
     match = SCALAR.fullmatch(text.strip())

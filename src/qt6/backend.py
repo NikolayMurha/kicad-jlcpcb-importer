@@ -26,7 +26,7 @@ from ..core.catalog import Catalog
 from ..core.standalone import load_settings, import_parts
 from .photo_cache import PhotoCache, PhotoProvider
 from .quotes import PartCache, quote
-from .parametric import CategoryIndex, bounds
+from .parametric import CategoryIndex, attribute_labels, bounds
 
 
 def details(code):
@@ -377,6 +377,10 @@ class Backend(QObject, ProjectTools):
         except ValueError as exc:
             return str(exc)
         return ""
+
+    @Slot("QVariantList", result="QVariantMap")
+    def attributeLabels(self, names):
+        return attribute_labels(names)
 
     @Slot(str, result="QVariantList")
     def facetValues(self, name):

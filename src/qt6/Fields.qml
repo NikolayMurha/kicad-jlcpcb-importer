@@ -7,6 +7,7 @@ ListView {
     required property var bridge
     clip:true
     model:Object.keys(values)
+    readonly property var labels: bridge.attributeLabels(model)
     ScrollBar.vertical:ScrollBar {}
     delegate:Row {
         required property string modelData
@@ -16,7 +17,7 @@ ListView {
             id: fieldName
             width: Math.min(130, parent.width * 0.43)
             wrapMode: Text.Wrap
-            text: modelData
+            text: fields.labels[modelData] ?? modelData
             color: palette.placeholderText
             font.pixelSize: 12
             textFormat: Text.PlainText

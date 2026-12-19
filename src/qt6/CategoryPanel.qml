@@ -24,12 +24,16 @@ Rectangle {
     onBrowsingChanged: find.text = browsing ? categoryQuery : ""
     property int indexed: -1
     readonly property string title: subcategory || category
+    readonly property var labels: bridge.attributeLabels(facets.map(f => f.name).concat(Object.keys(filters)))
+    function attributeLabel(name) {
+        return labels[name] ?? name
+    }
     readonly property var chips: Object.keys(filters).map(key => {
         let f = filters[key]
         let values = f.values.slice()
         if (f.min) values.push("≥ " + f.min)
         if (f.max) values.push("≤ " + f.max)
-        return {key:key, title:key + " · " + values.join(", ")}
+        return {key:key, title:attributeLabel(key) + " · " + values.join(", ")}
     })
     signal changed()
     color: palette.window
@@ -96,7 +100,7 @@ Rectangle {
         let rows = []
         if (!browsing) {
             for (let f of facets)
-                if (f.name.toLowerCase().includes(q)) rows.push(f)
+                if (f.name.toLowerCase().includes(q) || attributeLabel(f.name).toLowerCase().includes(q)) rows.push(f)
             return rows
         }
         for (let first of Object.keys(categories).sort()) {
@@ -217,6 +221,9 @@ Rectangle {
                 width: list.width - 7
                 height: Math.max(33, nameLabel.implicitHeight + 12)
                 hoverEnabled: true
+                ToolTip.visible: hovered && !panel.browsing && panel.attributeLabel(modelData.name) !== modelData.name
+                ToolTip.delay: 600
+                ToolTip.text: modelData.name
                 leftPadding: modelData.child ? 25 : 6
                 rightPadding: 6
                 background: Rectangle {
@@ -237,6 +244,7 @@ Rectangle {
                         width: Math.max(0, entry.availableWidth - x - (countLabel.visible ? countLabel.implicitWidth + 6 : 0))
                         text: {
                             const row = entry.modelData
+                            if (row.first === undefined) return panel.attributeLabel(row.name)
                             const count = panel.categoryCounts[row.first]?.[row.second || ""]
                             return count === undefined ? row.name
                                 : row.name + " (" + count.toLocaleString(Qt.locale("en_US"), "f", 0) + ")"
@@ -299,7 +307,7 @@ Rectangle {
             spacing: 9
             RowLayout {
                 Label {
-                    text: picker.name
+                    text: panel.attributeLabel(picker.name)
                     font.pixelSize: 15
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
