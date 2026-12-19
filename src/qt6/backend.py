@@ -146,6 +146,15 @@ class Backend(QObject, ProjectTools):
     def searchHistory(self):
         return self._history.value(self._history_key, [], type=list)
 
+    @Slot(result=int)
+    def categoryWidth(self):
+        return self._history.value(f"layout/{self._history_key}/categoryWidth", 0, type=int)
+
+    @Slot(int)
+    def saveCategoryWidth(self, width):
+        self._history.setValue(f"layout/{self._history_key}/categoryWidth", width)
+        self._history.sync()
+
     def _write_history(self, queries):
         self._history.setValue(self._history_key, queries)
         self._history.sync()

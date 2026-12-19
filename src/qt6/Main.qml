@@ -684,7 +684,9 @@ ApplicationWindow {
                     id: categoryPanel
                     objectName: "categoryPanel"
                     visible: win.panelOpen
-                    Layout.preferredWidth: win.width < 1150 ? 224 : 260
+                    maximumPanelWidth: Math.min(Math.floor(win.width * 0.5),
+                        win.width - (inspector.visible ? inspector.width + 1 : 0) - 440)
+                    Layout.preferredWidth: boundedWidth(preferredPanelWidth || (win.width < 1150 ? 224 : 260))
                     Layout.fillHeight: true
                     bridge: win.backend
                     categories: win.catalog.categories
@@ -975,6 +977,7 @@ ApplicationWindow {
                 }
                 Rectangle { visible:!!current && inspectorOpen; Layout.fillHeight:true; implicitWidth:1; color:palette.mid }
                 Rectangle {
+                    id: inspector
                     visible: !!current && inspectorOpen
                     Layout.preferredWidth:win.width<1150?268:302
                     Layout.fillHeight:true; color:palette.window

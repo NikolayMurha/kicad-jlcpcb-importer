@@ -7,6 +7,11 @@ Rectangle {
     required property var bridge
     required property var categories
     required property var categoryCounts
+    required property int maximumPanelWidth
+    property int preferredPanelWidth: bridge.categoryWidth()
+    function boundedWidth(value) {
+        return Math.max(216, Math.min(Math.round(value), maximumPanelWidth))
+    }
     property var facets: []
     property string category: ""
     property string subcategory: ""
@@ -107,7 +112,38 @@ Rectangle {
         }
         return rows
     }
-    Rectangle { anchors.right:parent.right; height:parent.height; width:1; color:palette.mid }
+    MouseArea {
+        id: divider
+        objectName: "categoryDivider"
+        anchors.right: parent.right
+        width: 10
+        height: parent.height
+        hoverEnabled: true
+        cursorShape: Qt.SplitHCursor
+        preventStealing: true
+        property real grabOffset
+        onPressed: mouse => grabOffset = width - mouse.x
+        onPositionChanged: mouse => {
+            if (pressed)
+                panel.preferredPanelWidth = panel.boundedWidth(x + mouse.x + grabOffset)
+        }
+        onReleased: panel.bridge.saveCategoryWidth(panel.preferredPanelWidth)
+        onDoubleClicked: {
+            panel.preferredPanelWidth = 0
+            panel.bridge.saveCategoryWidth(0)
+        }
+        Rectangle {
+            anchors.right: parent.right
+            height: parent.height
+            width: divider.pressed || divider.containsMouse ? 2 : 1
+            color: divider.pressed || divider.containsMouse ? palette.highlight : palette.mid
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: 3; height: 42; radius: 1.5
+            color: divider.pressed || divider.containsMouse ? palette.highlight : palette.dark
+        }
+    }
     Rectangle { width:parent.width; height:1; color:palette.mid }
     ColumnLayout {
         anchors.fill: parent

@@ -223,6 +223,7 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(tree.property("count"), 3)
         click("facet-Resistors")
         self.assertEqual(search.property("text"), "")
+        self.check_category_width(window, backend)
         search.setProperty("text", "Power")
         click("browseCategories")
         self.assertEqual(search.property("text"), "Resist")
@@ -393,6 +394,46 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(menu.property("value"), value)
             menu.close()
             QTest.qWait(100)
+
+    def check_category_width(self, window, backend):
+        panel = window.findChild(QObject, "categoryPanel")
+        divider = window.findChild(QObject, "categoryDivider")
+        toggle = window.findChild(QObject, "toggleCategories")
+        results = window.findChild(QObject, "results")
+
+        def point():
+            return divider.mapToScene(QPoint(5, int(divider.height() / 2))).toPoint()
+
+        def drag(dx):
+            start = point()
+            end = start + QPoint(dx, 0)
+            QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+            QTest.mouseMove(window, start + QPoint(dx // 2, 0), 20)
+            QTest.qWait(30)
+            QTest.mouseMove(window, end, 20)
+            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+            QTest.qWait(50)
+
+        initial, table = panel.width(), results.width()
+        drag(96)
+        self.assertEqual(panel.width(), initial + 96)
+        self.assertEqual(results.width(), table - 96)
+        self.assertEqual(backend.categoryWidth(), initial + 96)
+        toggle.clicked.emit()
+        QTest.qWait(50)
+        self.assertFalse(divider.isVisible())
+        toggle.clicked.emit()
+        QTest.qWait(50)
+        self.assertEqual(panel.width(), initial + 96)
+        drag(600)
+        self.assertEqual(panel.width(), panel.property("maximumPanelWidth"))
+        self.assertGreaterEqual(results.width(), 440)
+        drag(-int(panel.width()) + 50)
+        self.assertEqual(panel.width(), 216)
+        QTest.mouseDClick(window, Qt.LeftButton, Qt.NoModifier, point())
+        QTest.qWait(50)
+        self.assertEqual(panel.width(), initial)
+        self.assertEqual(backend.categoryWidth(), 0)
 
     def check_log_layout(self, window, backend):
         results = window.findChild(QObject, "results")
