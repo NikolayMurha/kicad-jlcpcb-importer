@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import time
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 
 from ..core.standalone import load_settings
@@ -29,6 +29,35 @@ except ModuleNotFoundError as exc:
 
 @unittest.skipUnless(QGuiApplication and os.getenv("QT_QPA_PLATFORM") == "offscreen", "requires offscreen Qt")
 class WindowTest(unittest.TestCase):
+    def test_import_then_place_and_reuse_symbol(self):
+        with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
+            project = Path(temp).resolve()
+            provider = Mock()
+            backend = Backend(project, schematic=provider)
+            self.addCleanup(backend.shutdown)
+            target = Path(backend.libraryPath)
+            resolved = ("Project:DemoRes", target)
+            args = dict(code="C1002", importMissing=True)
+            with patch("src.core.schematic_ipc.project_symbol", side_effect=[None, resolved, resolved]), \
+                    patch.object(backend, "_import_results", return_value=[{"ok": True}]) as import_parts:
+                backend._perform("Place", args)
+                backend.offline = True
+                backend._perform("Place", dict(args, importMissing=False))
+                import_parts.assert_called_once_with(["C1002"])
+                self.assertEqual(provider.place.call_args_list, [
+                    call(*resolved, provider.check_project.return_value, "C1002")
+                ] * 2)
+
+    def test_failed_import_never_places(self):
+        with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
+            provider = Mock()
+            backend = Backend(Path(temp).resolve(), schematic=provider)
+            self.addCleanup(backend.shutdown)
+            with patch.object(backend, "_import_results", return_value=[{"ok": False, "error": "failed"}]):
+                with self.assertRaisesRegex(RuntimeError, "failed"):
+                    backend._perform("Place", dict(code="C1002", importMissing=True))
+            provider.place.assert_not_called()
+
     def test_history_restart(self):
         with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
             project = Path(temp).resolve()

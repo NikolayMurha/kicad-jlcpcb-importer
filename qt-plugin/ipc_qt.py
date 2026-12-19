@@ -12,14 +12,21 @@ from src.core.kicad_ipc import KicadIpcProvider
 from src.core.single_instance import SingleInstanceCoordinator
 
 
-def main():
+def main(*, schematic=False):
     manifest = json.loads((PLUGIN_DIR / "plugin.json").read_text("utf8"))
     identifier = manifest["identifier"]
-    coordinator = SingleInstanceCoordinator.for_kicad_environment(identifier)
+    # The PCB and schematic editors can share one KiCad socket.
+    key = identifier + ".schematic" if schematic else identifier
+    coordinator = SingleInstanceCoordinator.for_kicad_environment(key)
     try:
         if not coordinator.acquire():
             return 0
-        provider = KicadIpcProvider.connect(identifier)
+        provider_type = KicadIpcProvider
+        if schematic:
+            from src.core.schematic_ipc import SchematicIpcProvider
+
+            provider_type = SchematicIpcProvider
+        provider = provider_type.connect(identifier)
         provider.prepare_environment()
         project = provider.get_project_context().project_path
         if not project.is_dir():
@@ -27,6 +34,9 @@ def main():
 
         from src.qt6.__main__ import run_window
 
+        if schematic:
+            return run_window(project, name=manifest["name"] + " · Schematic",
+                              coordinator=coordinator, schematic=provider)
         return run_window(project, name=manifest["name"], coordinator=coordinator)
     finally:
         coordinator.close()

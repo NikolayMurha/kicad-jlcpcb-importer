@@ -74,7 +74,8 @@ ApplicationWindow {
     readonly property int rowHeight: 82
     readonly property int photoSize: 76
     readonly property int photoColumnWidth: photoSize + 12
-    readonly property int identityWidth: photoColumnWidth + 190
+    readonly property bool placeMode: backend.schematicMode && !backend.placementUnavailable
+    readonly property int identityWidth: photoColumnWidth + (placeMode ? 230 : 190)
     // The visual column order is independent of the catalog's field order.
     readonly property var parameterColumns: categoryPanel.facets
         .filter(f => !["Manufacturer","Package"].includes(f.name))
@@ -228,6 +229,10 @@ ApplicationWindow {
                 if (missing>0) notify(status + "  ·  " + missing + " IDs missing from catalog")
                 break
             case "BOM": loadIds(data); break
+            case "Place":
+                notify(data)
+                win.showMinimized()
+                break
             case "Details": live = data; break
             case "Libraries": libraries.sources = data; libraries.start(); break
             case "Browse": libraries.items = data; break
@@ -259,13 +264,14 @@ ApplicationWindow {
         readonly property string status: job ? job.status : win.projectParts[code] ? "imported" : "ready"
         readonly property color tint: status === "imported" ? win.positive :
                                       status === "failed" ? (win.dark ? "#ff8989" : "#b42332") : palette.link
-        width: 84
+        width: win.placeMode ? 124 : 84
         height: 21
         padding: 0
-        enabled: backend.online && win.idle
+        enabled: win.idle && (backend.online || (win.placeMode && status === "imported"))
         hoverEnabled: true
         opacity: enabled || status !== "ready" ? 1 : 0.5
         text: status === "importing" ? "◌ Importing…" :
+              win.placeMode ? (status === "imported" ? "↗ Place" : "+ Import & Place") :
               status === "imported" ? (hovered && enabled ? "↻ Reimport" : "✓ Imported") :
               status === "failed" ? (hovered && enabled ? "↻ Retry" : "⚠ Failed") : "+ Import"
         contentItem: Item {
@@ -292,9 +298,13 @@ ApplicationWindow {
                 }
             }
         }
-        ToolTip.visible: hovered && status === "failed"
-        ToolTip.text: job ? job.error : ""
-        onClicked: backend.action("Import", {ids: [code]})
+        ToolTip.visible: hovered && (status === "failed" || backend.schematicMode)
+        ToolTip.text: job?.error || backend.placementUnavailable ||
+                      "Place on the active sheet, then press M in KiCad to move the selected symbol."
+        onClicked: {
+            if (win.placeMode) backend.action("Place", {code, importMissing: status !== "imported"})
+            else backend.action("Import", {ids: [code]})
+        }
     }
 
     component SortHeader: ToolButton {

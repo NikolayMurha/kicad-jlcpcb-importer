@@ -100,8 +100,9 @@ class Backend(QObject, ProjectTools):
     cacheChanged = Signal()
     cacheCleared = Signal()
 
-    def __init__(self, project, offline=False):
+    def __init__(self, project, offline=False, *, schematic=None):
         super().__init__()
+        self.schematic = schematic
         self.project_path = project
         self.offline = offline
         self.library = Catalog(get_plugin_data_path() / "parts-fts5.db")
@@ -223,6 +224,21 @@ class Backend(QObject, ProjectTools):
     @Property(bool, constant=True)
     def online(self):
         return not self.offline
+
+    @Property(str, notify=settingsChanged)
+    def placementUnavailable(self):
+        if self.schematic is None:
+            return "Open the importer from the Schematic Editor to place symbols."
+        if not hasattr(self.schematic.client, "get_schematic"):
+            return "Recreate the Qt plugin environment in KiCad to enable schematic placement."
+        general = self.settings["general"]
+        if general["lib_format"] != "kicad" or general["library_scope"] == "system":
+            return "Placement requires a project or shared library in KiCad format."
+        return ""
+
+    @Property(bool, constant=True)
+    def schematicMode(self):
+        return self.schematic is not None
 
     @Property(str, notify=busyChanged)
     def busy(self):
@@ -457,7 +473,12 @@ class Backend(QObject, ProjectTools):
             if self.config_error:
                 self.log(self.config_error)
             info = self.library.info()
-            info["imported"] = dict.fromkeys(self._collect_reimport_rows(quiet=True), True)
+            if self.schematicMode and not self.placementUnavailable:
+                from ..core.schematic_ipc import project_symbols
+
+                info["imported"] = {code: True for code, _, _ in project_symbols(self.project_path)}
+            else:
+                info["imported"] = dict.fromkeys(self._collect_reimport_rows(quiet=True), True)
             return info
         if name == "Download":
             return self.library.download(self.progress.emit)
@@ -479,6 +500,8 @@ class Backend(QObject, ProjectTools):
             return self._collect_reimport_rows(args["schematic"])
         if name == "Import":
             return self._import(args["ids"])
+        if name == "Place":
+            return self._place(args["code"], args["importMissing"])
         if name == "Scan":
             stats = self.scan_library()
             for warning in stats["errors"]:
@@ -532,13 +555,41 @@ class Backend(QObject, ProjectTools):
             return f"Renamed {count} library items"
         raise ValueError(f"Unknown action {name}")
 
-    def _import(self, codes):
+    def _place(self, code, import_missing):
+        from ..core.schematic_ipc import project_symbol
+
+        if self.placementUnavailable:
+            raise RuntimeError(self.placementUnavailable)
+        if parse_lcsc_ids(code) != [code]:
+            raise ValueError("Choose a single LCSC part.")
+        document = self.schematic.check_project()
+        target = Path(self.libraryPath)
+        found = project_symbol(self.project_path, code, target)
+        if not found and import_missing and self.online:
+            result = self._import_results([code])[0]
+            if not result["ok"]:
+                raise RuntimeError(result["error"])
+            found = project_symbol(self.project_path, code, target)
+        if not found:
+            error = f"No project symbol found for {code}. Check the library table and import settings."
+            self.partState.emit(code, "failed", error)
+            raise RuntimeError(error)
+        ref, path = found
+        self.partState.emit(code, "imported", "")
+        return self.schematic.place(ref, path, document, code)
+
+    def _import_results(self, codes):
+        if self.schematic is not None:
+            self.schematic.check_project()
         try:
-            results = import_parts(self, codes, self.progress.emit, on_state=self.partState.emit)
+            return import_parts(self, codes, self.progress.emit, on_state=self.partState.emit)
         except Exception as exc:
             for code in codes:
                 self.partState.emit(code, "failed", str(exc))
             raise
+
+    def _import(self, codes):
+        results = self._import_results(codes)
         success = sum(item["ok"] for item in results)
         if len(results) == 1 and success:
             artifacts = results[0]["artifacts"]

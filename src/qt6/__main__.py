@@ -66,12 +66,12 @@ class WindowEvents(QObject):
             self.window.close()
 
 
-def run_window(project, *, offline=False, name="JLCPCB Importer", coordinator=None):
+def run_window(project, *, offline=False, name="JLCPCB Importer", coordinator=None, schematic=None):
     QQuickStyle.setStyle("Fusion")
     app = QGuiApplication([sys.argv[0]])
     app.setApplicationName(name)
     app.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[2] / "qt-plugin" / "chip_48.png")))
-    backend = Backend(project, offline)
+    backend = Backend(project, offline, schematic=schematic)
     handler = ConsoleHandler(backend)
     logger = logging.getLogger()
     logger.addHandler(handler)

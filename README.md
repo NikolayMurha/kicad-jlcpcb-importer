@@ -88,6 +88,27 @@ If the link already exists and points to this checkout, skip the link step.
 Reopen the QT window after Python or QML edits. Restart KiCad after changes
 to the plugin manifest or dependencies.
 
+### Place symbols in the Schematic Editor (development checkout)
+
+The same plugin supports the KiCad 10 PCB Editor and the schematic IPC API
+tested in KiCad 10.99. For the nightly build, link the same `qt-plugin`
+directory under `10.99/plugins` and allow KiCad to install the pinned
+`kicad-python-nightly` dependency. This feature is not in the beta ZIP above.
+
+1. Open a saved project in the Schematic Editor and launch **JLCPCB Importer QT**.
+2. Use a project or shared library with **KiCad** output. Click **Import & Place**
+   on a single result, or **Place** for an existing symbol.
+3. The importer minimizes after insertion. Press **M** to move the selected
+   symbol to its final position. Check connections and annotate any reference
+   ending in `?` before updating the PCB.
+
+The importer picks a grid point away from existing anchors and wires on the
+active sheet. Large symbols may overlap. If the editor has not loaded a new
+library yet, the importer reads the definition using a temporary headless
+KiCad instance. Reopen the project to refresh the library browser if needed.
+KiCad handles undo and saving. Batch import, the PCB Editor and standalone
+mode continue to import files without placing symbols.
+
 ## Run the standalone app
 
 Use a Python environment with SQLite FTS5 and the trigram tokenizer. Run these
