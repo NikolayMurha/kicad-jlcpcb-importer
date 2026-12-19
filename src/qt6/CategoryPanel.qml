@@ -352,7 +352,7 @@ Rectangle {
                                 : row.name + " (" + count.toLocaleString(Qt.locale("en_US"), "f", 0) + ")"
                         }
                         textFormat: Text.PlainText
-                        font.pixelSize: panel.browsing && !entry.modelData.favoritesHeader && !entry.modelData.shortcut
+                        font.pixelSize: panel.browsing && !entry.modelData.favoritesHeader
                                         ? panel.textSize - 1 : panel.textSize
                         font.weight: entry.marked || entry.modelData.favoritesHeader ? Font.DemiBold :
                                      entry.modelData.group ? Font.Medium : Font.Normal
