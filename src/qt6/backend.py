@@ -97,6 +97,7 @@ class Backend(QObject, ProjectTools):
     settingsChanged = Signal()
     libraryNameChanged = Signal()
     historyChanged = Signal()
+    favoritesChanged = Signal()
     cacheChanged = Signal()
     cacheCleared = Signal()
 
@@ -146,6 +147,37 @@ class Backend(QObject, ProjectTools):
     @Property("QStringList", notify=historyChanged)
     def searchHistory(self):
         return self._history.value(self._history_key, [], type=list)
+
+    @Property("QVariantList", notify=favoritesChanged)
+    def favoriteCategories(self):
+        # A category shortcut is personal. Attribute filters remain project-specific.
+        try:
+            items = json.loads(self._history.value("categories/favorites", "[]"))
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(items, list):
+            return []
+        return [item for item in items if isinstance(item, dict)
+                and isinstance(item.get("first"), str) and item["first"]
+                and isinstance(item.get("second"), str)]
+
+    @Slot(str, str, bool)
+    def setCategoryFavorite(self, first, second, enabled):
+        if not first:
+            return
+        # The schematic and board windows can be open at the same time.
+        self._history.sync()
+        item = dict(first=first, second=second)
+        favorites = self.favoriteCategories
+        if enabled and item not in favorites:
+            favorites.append(item)
+        elif not enabled:
+            favorites = [old for old in favorites if old != item]
+        self._history.setValue("categories/favorites", json.dumps(favorites))
+        self._history.sync()
+        if self._history.status() != QSettings.NoError:
+            self.log("Could not save category favorites to " + self._history.fileName())
+        self.favoritesChanged.emit()
 
     @Slot(result=int)
     def categoryWidth(self):

@@ -29,6 +29,23 @@ except ModuleNotFoundError as exc:
 
 @unittest.skipUnless(QGuiApplication and os.getenv("QT_QPA_PLATFORM") == "offscreen", "requires offscreen Qt")
 class WindowTest(unittest.TestCase):
+    def test_favorites_shared_across_projects_and_independent_of_history(self):
+        with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
+            root = Path(temp).resolve()
+            category = "LED Indication - Discrete"
+            first = Backend(root, True)
+            first.setCategoryFavorite("Optoelectronics", category, True)
+            first.setCategoryFavorite("Optoelectronics", category, True)
+            first.setCategoryFavorite("Other", category, True)
+            first.setCategoryFavorite("Other", category, False)
+            first.clearHistory()
+            first.shutdown()
+            second = Backend(root / "another-project", True)
+            self.assertEqual(second.favoriteCategories, [{"first": "Optoelectronics", "second": category}])
+            second.setCategoryFavorite("Optoelectronics", category, False)
+            self.assertEqual(second.favoriteCategories, [])
+            second.shutdown()
+
     def test_import_then_place_and_reuse_symbol(self):
         with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
             project = Path(temp).resolve()
@@ -243,6 +260,12 @@ class WindowTest(unittest.TestCase):
         search.setProperty("text", "Resist")
         settle()
         self.assertEqual(tree.property("count"), 3)
+        click("star-facet-Resistors")
+        self.assertEqual(search.property("text"), "Resist")
+        self.assertEqual(tree.property("count"), 3)
+        self.assertTrue(panel.property("browsing"))
+        self.assertEqual(backend.favoriteCategories, [{"first": "Passives", "second": "Resistors"}])
+        self.assertTrue(find(tree, "star-facet-Resistors").property("saved"))
         for name, label in (("Passives", "Passives (1,249)"), ("Resistors", "Resistors (1,234)"),
                             ("Resistors - arrays", "Resistors - arrays")):
             row = find(tree, "facet-" + name)
@@ -255,6 +278,10 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(tree.property("count"), 3)
         click("facet-Resistors")
         self.assertEqual(search.property("text"), "")
+        self.assertTrue(find(panel, "favoriteCurrent").property("saved"))
+        click("favoriteCurrent")
+        self.assertFalse(backend.favoriteCategories)
+        self.assertEqual(results.property("count"), 4)
         self.check_category_width(window, backend)
         for term in ("packaging_num", "pieces per package"):
             search.setProperty("text", term)
@@ -303,13 +330,28 @@ class WindowTest(unittest.TestCase):
         click("applyFacet")
         self.assertEqual(results.property("count"), 2)
         click("remove-Package")
+        click("favoriteCurrent")
         click("clearCategory")
         self.assertEqual(results.property("count"), 0)
-        click("facet-Resistors")
+        self.assertEqual(tree.indexAt(1, tree.property("contentY") + 1), 0)
+        self.assertEqual(find(tree, "favoritesHeader").property("y"), tree.property("originY"))
+        click("favoritesHeader")
+        self.assertIsNone(find(tree, "shortcut-Resistors"))
+        click("favoritesHeader")
+        click("shortcut-Resistors")
         self.assertEqual(results.property("count"), 2)
         click("remove-Resistance")
         self.assertEqual(results.property("count"), 4)
 
+        click("clearCategory")
+        click("star-shortcut-Resistors")
+        self.assertIsNone(find(tree, "favoritesHeader"))
+        click("star-facet-Passives")
+        click("shortcut-Passives")
+        self.assertEqual(panel.property("category"), "Passives")
+        self.assertEqual(panel.property("subcategory"), "")
+        self.assertEqual(results.property("count"), 5)
+        click("favoriteCurrent")
         click("clearCategory")
         groups = {f"Group {i:02}": ["A", "B"] for i in range(80)}
         groups["Group 39 with a long name wrapping onto several lines"] = groups.pop("Group 39")
@@ -328,6 +370,8 @@ class WindowTest(unittest.TestCase):
         settle()
         tree.setProperty("contentY", 1240)
         settle()
+        toggle_in_place("star-facet-Group 40")
+        toggle_in_place("star-facet-Group 40")
         toggle_in_place("facet-Group 40")
         toggle_in_place("facet-Group 41")  # Also closes Group 40 above the click.
         toggle_in_place("facet-Group 41")

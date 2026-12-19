@@ -20,6 +20,9 @@ Rectangle {
     property string expanded: ""
     property string categoryQuery: ""
     property var collapsedMatches: []
+    property bool favoritesOpen: true
+    readonly property var favorites: bridge.favoriteCategories.filter(f =>
+        categories[f.first] && (!f.second || categories[f.first].includes(f.second)))
     onCategoryQueryChanged: collapsedMatches = []
     onBrowsingChanged: find.text = browsing ? categoryQuery : ""
     property int indexed: -1
@@ -38,6 +41,44 @@ Rectangle {
     signal changed()
     color: palette.window
     clip: true
+    component FavoriteButton: UiButton {
+        required property string first
+        required property string second
+        property Item sourceRow
+        readonly property bool saved: panel.favorites.some(f => f.first === first && f.second === second)
+        flat: true
+        hoverEnabled: true
+        display: AbstractButton.IconOnly
+        implicitWidth: 28
+        implicitHeight: 28
+        leftPadding: 6
+        icon.width: 16
+        icon.height: 16
+        icon.source: saved ? "icons/star-filled.svg" : "icons/star.svg"
+        icon.color: saved || hovered ? palette.link : palette.placeholderText
+        text: saved ? "Remove from Favorites" : "Add to Favorites"
+        Accessible.name: text + " · " + (second || first)
+        ToolTip.visible: hovered
+        ToolTip.delay: 400
+        ToolTip.text: text
+        onClicked: panel.toggleFavorite(first, second, !saved, sourceRow)
+    }
+    function toggleFavorite(first, second, save, sourceRow) {
+        const keepPosition = sourceRow && !categoryQuery.trim() && !list.atYBeginning
+        const shortcut = sourceRow?.modelData.shortcut
+        const offset = keepPosition ? sourceRow.mapToItem(list, 0, 0).y : 0
+        const scroll = list.contentY - list.originY
+        if (save) favoritesOpen = true
+        bridge.setCategoryFavorite(first, second, save)
+        if (!keepPosition) return
+        if (shortcut) {
+            list.forceLayout()
+            list.contentY = list.originY + Math.min(scroll, Math.max(0, list.contentHeight - list.height))
+        } else {
+            restoreRow(entries.findIndex(row => !row.shortcut && row.first === first &&
+                                         (row.second || "") === second), offset)
+        }
+    }
     function toggleGroup(first, open, offset) {
         list.cancelFlick()
         if (categoryQuery.trim()) {
@@ -46,7 +87,9 @@ Rectangle {
         } else expanded = open ? "" : first
 
         // Closing a sibling above the click can change both the index and the row heights.
-        const index = entries.findIndex(row => row.group && row.first === first)
+        restoreRow(entries.findIndex(row => row.group && row.first === first), offset)
+    }
+    function restoreRow(index, offset) {
         if (index < 0) return
         list.forceLayout()
         list.positionViewAtIndex(index, ListView.Center)
@@ -102,6 +145,14 @@ Rectangle {
             for (let f of facets)
                 if (f.name.toLowerCase().includes(q) || attributeLabel(f.name).toLowerCase().includes(q)) rows.push(f)
             return rows
+        }
+        // Search already shows the original category with its star.
+        if (!q && favorites.length) {
+            rows.push({name:"Favorites", favoritesHeader:true, group:true, open:favoritesOpen})
+            if (favoritesOpen) {
+                for (let f of favorites)
+                    rows.push({name:f.second || f.first, first:f.first, second:f.second, child:true, shortcut:true})
+            }
         }
         for (let first of Object.keys(categories).sort()) {
             let matches = first.toLowerCase().includes(q)
@@ -176,15 +227,23 @@ Rectangle {
                 }
             }
         }
-        Label {
+        RowLayout {
             visible: !panel.browsing
             Layout.fillWidth: true
             Layout.leftMargin: 6
-            text: panel.title
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            font.weight: Font.DemiBold
-            color: palette.link
+            Label {
+                Layout.fillWidth: true
+                text: panel.title
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                font.weight: Font.DemiBold
+                color: palette.link
+            }
+            FavoriteButton {
+                objectName: "favoriteCurrent"
+                first: panel.category
+                second: panel.subcategory
+            }
         }
         UiField {
             id: find
@@ -220,9 +279,9 @@ Rectangle {
                 if (!panel.browsing || !visible) return
                 // Rows wrap, so use the first visible item, not an estimated row height.
                 const index = indexAt(1, Math.max(originY, contentY) + spacing)
-                const group = panel.entries[index]?.first
-                if (!group) return
-                scrollLetter.text = group.charAt(0).toUpperCase()
+                const row = panel.entries[index]
+                if (!row) return
+                scrollLetter.text = row.shortcut || row.favoritesHeader ? "★" : row.first.charAt(0).toUpperCase()
                 scrollLetter.active = true
                 letterTimeout.restart()
             }
@@ -233,14 +292,16 @@ Rectangle {
                 readonly property bool marked: panel.browsing ?
                     modelData.first === panel.category && (modelData.second || "") === panel.subcategory
                     : !!panel.filters[modelData.name]
-                objectName: "facet-" + modelData.name
+                objectName: modelData.favoritesHeader ? "favoritesHeader" :
+                            (modelData.shortcut ? "shortcut-" : "facet-") + modelData.name
                 enabled: panel.browsing || panel.bridge.busy !== "Search"
                 width: list.width - 7
                 height: Math.max(33, nameLabel.implicitHeight + 12)
                 hoverEnabled: true
-                ToolTip.visible: hovered && !panel.browsing && panel.attributeLabel(modelData.name) !== modelData.name
+                ToolTip.visible: hovered && !star.hovered && (modelData.shortcut && !!modelData.second ||
+                                 !panel.browsing && panel.attributeLabel(modelData.name) !== modelData.name)
                 ToolTip.delay: 600
-                ToolTip.text: modelData.name
+                ToolTip.text: modelData.shortcut ? modelData.first + " › " + modelData.name : modelData.name
                 leftPadding: modelData.child ? 25 : 6
                 rightPadding: 6
                 background: Rectangle {
@@ -258,9 +319,11 @@ Rectangle {
                         id: nameLabel
                         anchors.verticalCenter: parent.verticalCenter
                         x: entry.modelData.group ? 17 : 0
-                        width: Math.max(0, entry.availableWidth - x - (countLabel.visible ? countLabel.implicitWidth + 6 : 0))
+                        width: Math.max(0, entry.availableWidth - x - (star.visible ? star.width + 3 :
+                                        countLabel.visible ? countLabel.implicitWidth + 6 : 0))
                         text: {
                             const row = entry.modelData
+                            if (row.favoritesHeader) return "Favorites (" + panel.favorites.length + ")"
                             if (row.first === undefined) return panel.attributeLabel(row.name)
                             const count = panel.categoryCounts[row.first]?.[row.second || ""]
                             return count === undefined ? row.name
@@ -269,8 +332,19 @@ Rectangle {
                         textFormat: Text.PlainText
                         font.pixelSize: 12
                         font.weight: entry.marked || entry.modelData.group ? Font.DemiBold : Font.Normal
-                        color: entry.marked ? palette.link : palette.text
+                        color: entry.marked || entry.modelData.favoritesHeader ? palette.link : palette.text
                         wrapMode: Text.Wrap
+                    }
+                    FavoriteButton {
+                        id: star
+                        sourceRow: entry
+                        objectName: "star-" + entry.objectName
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        first: entry.modelData.first || ""
+                        second: entry.modelData.second || ""
+                        visible: panel.browsing && !!first && (!entry.modelData.child || !!second || !!entry.modelData.shortcut)
+                        opacity: saved || hovered || visualFocus || entry.hovered ? 1 : 0.45
                     }
                     Label {
                         id: countLabel
@@ -284,6 +358,7 @@ Rectangle {
                 }
                 onClicked: {
                     if (!panel.browsing) panel.edit(modelData)
+                    else if (modelData.favoritesHeader) panel.favoritesOpen = !panel.favoritesOpen
                     else if (modelData.group)
                         panel.toggleGroup(modelData.first, modelData.open, entry.mapToItem(list, 0, 0).y)
                     else panel.choose(modelData.first, modelData.second || "")

@@ -161,6 +161,10 @@ The sidebar now lists attributes found in that category. Choose **Package**,
 check `0402` and `0603`, then click **Apply**. Select **Resistance** and enter
 `10k` in both range fields to find 10 kΩ parts in either package.
 
+- Click the star beside a category, subcategory or the current filter title
+  to pin it to **Favorites** at the top of the tree. Clear the category search
+  to see the shortcuts. Click a filled star to unpin. Favorites are shared
+  across projects in the same Qt profile.
 - Values within an attribute are alternatives. Different attributes must all match.
   The count beside each value reflects the other active filters.
 - Numeric ranges include both endpoints and accept SI prefixes such as `50mW`
