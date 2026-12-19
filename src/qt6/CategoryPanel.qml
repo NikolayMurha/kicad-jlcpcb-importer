@@ -9,6 +9,7 @@ Rectangle {
     required property var categoryCounts
     required property int maximumPanelWidth
     required property int textSize
+    required property int categoryLabelSize
     property int preferredPanelWidth: bridge.categoryWidth()
     function boundedWidth(value) {
         return Math.max(216, Math.min(Math.round(value), maximumPanelWidth))
@@ -353,7 +354,7 @@ Rectangle {
                         }
                         textFormat: Text.PlainText
                         font.pixelSize: panel.browsing && !entry.modelData.favoritesHeader
-                                        ? panel.textSize - 1 : panel.textSize
+                                        ? panel.categoryLabelSize : panel.textSize
                         font.weight: entry.marked || entry.modelData.favoritesHeader ? Font.DemiBold :
                                      entry.modelData.group ? Font.Medium : Font.Normal
                         color: entry.marked || entry.modelData.favoritesHeader ? palette.link : palette.text

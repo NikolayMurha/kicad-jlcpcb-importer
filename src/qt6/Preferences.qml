@@ -6,6 +6,7 @@ import QtQuick.Dialogs as Files
 UiDialog {
     id:panel
     required property var bridge
+    required property int categoryLabelSize
     readonly property bool showMatching: bridge?.matchingAvailable ?? false
     readonly property var cache: visible ? bridge.cacheInfo : ({})
     property var draft: ({})
@@ -152,7 +153,7 @@ UiDialog {
                         x: 14
                         spacing: 4
                         Label { text: "Category preview"; color: palette.placeholderText; font.pixelSize: panel.font.pixelSize - 1 }
-                        Label { text: "LED Indication - Discrete"; font.pixelSize: panel.font.pixelSize + 1 }
+                        Label { text: "LED Indication - Discrete"; font.pixelSize: panel.categoryLabelSize }
                     }
                 }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: palette.mid }

@@ -17,6 +17,7 @@ ApplicationWindow {
     readonly property color rule: dark ? "#2a2b31" : "#ebebef"
     readonly property int textLevel: settings.visible ? settings.textSizeLevel : backend.textSizeLevel
     readonly property int bodySize: 14 + 2 * textLevel
+    readonly property int categoryLabelSize: 12 + 2 * textLevel
     readonly property int extra: Math.max(0, bodySize - 14)
     font.pixelSize: bodySize
     color: palette.window
@@ -704,6 +705,7 @@ ApplicationWindow {
                     id: categoryPanel
                     objectName: "categoryPanel"
                     textSize: win.bodySize + 2
+                    categoryLabelSize: win.categoryLabelSize
                     visible: win.panelOpen
                     maximumPanelWidth: Math.min(Math.floor(win.width * 0.5),
                         win.width - (inspector.visible ? inspector.width + 1 : 0) - 440)
@@ -1269,6 +1271,12 @@ ApplicationWindow {
         onAccepted:backend.action("Re-import",{schematic:schematic.checked})
     }
     HelpDialog { id: help; objectName: "helpDialog"; bridge: backend }
-    Preferences { id:settings;objectName:"settings"; bridge:backend; onPick:function(mode){libraries.launch(mode)} }
+    Preferences {
+        id: settings
+        objectName: "settings"
+        bridge: backend
+        categoryLabelSize: win.categoryLabelSize
+        onPick: function(mode) { libraries.launch(mode) }
+    }
     Libraries { id:libraries;objectName:"libraries"; bridge:backend; onPicked:function(refs){settings.insertRefs(refs)} }
 }
