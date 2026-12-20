@@ -104,8 +104,8 @@ Rectangle {
     function choose(first, second, refresh = true) {
         browsing = !first
         if (!first) find.clear()
-        if (first === category && second === subcategory) return
-        filters = first ? bridge.savedFacets(first, second) : ({})
+        if (first === category && second === subcategory && !chips.length) return
+        filters = ({})
         facets = []
         category = first
         subcategory = second
@@ -116,12 +116,10 @@ Rectangle {
         if (!values.length && !low && !high) delete next[key]
         else next[key] = {values, min:low, max:high}
         filters = next
-        bridge.saveFacets(category, subcategory, filters)
         changed()
     }
     function clearAttributes() {
         filters = ({})
-        bridge.saveFacets(category, subcategory, filters)
         changed()
     }
     function edit(facet) {

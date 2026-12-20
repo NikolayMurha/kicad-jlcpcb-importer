@@ -172,7 +172,6 @@ class Backend(QObject, ProjectTools):
 
     @Property("QVariantList", notify=favoritesChanged)
     def favoriteCategories(self):
-        # A category shortcut is personal. Attribute filters remain project-specific.
         try:
             items = json.loads(self._history.value("categories/favorites", "[]"))
         except (TypeError, ValueError):
@@ -418,27 +417,6 @@ class Backend(QObject, ProjectTools):
     @Slot(str)
     def _image_done(self, code):
         self._pending_images.discard(code)
-
-    def _facet_key(self, first, second):
-        key = sha256(json.dumps([first, second]).encode()).hexdigest()
-        return f"attributes/{self._history_key}/{key}"
-
-    @Slot(str, str, "QVariantMap")
-    def saveFacets(self, first, second, filters):
-        key = self._facet_key(first, second)
-        if filters:
-            self._history.setValue(key, json.dumps(filters))
-        else:
-            self._history.remove(key)
-        self._history.sync()
-
-    @Slot(str, str, result="QVariantMap")
-    def savedFacets(self, first, second):
-        try:
-            saved = json.loads(self._history.value(self._facet_key(first, second), "{}"))
-            return saved if isinstance(saved, dict) else {}
-        except (TypeError, ValueError):
-            return {}
 
     @Slot(str, str, str, result=str)
     def rangeError(self, low, high, unit):
