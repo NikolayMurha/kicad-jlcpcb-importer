@@ -22,6 +22,7 @@ UiDialog {
     title:"Importer settings"
     function edit() {
         textSizeLevel = bridge.textSizeLevel
+        rememberFilters.checked = bridge.rememberCategoryFilters
         cacheLimit.value = bridge.cacheInfo.limit || 500
         draft=JSON.parse(JSON.stringify(bridge.options.general))
         path.text=draft.lib_path; prefix.text=draft.lib_prefix
@@ -55,6 +56,8 @@ UiDialog {
         if (JSON.stringify(data) !== originalGeneral && !bridge.save({general:data})) return
         if (!bridge.setCacheLimit(cacheLimit.value)) return
         if (textSizeLevel !== bridge.textSizeLevel && !bridge.saveTextSize(textSizeLevel)) return
+        if (rememberFilters.checked !== bridge.rememberCategoryFilters &&
+            !bridge.setRememberCategoryFilters(rememberFilters.checked)) return
         close()
     }
     footer:UiDialogButtons {
@@ -107,7 +110,7 @@ UiDialog {
                 Item {Layout.fillHeight:true}
             }
             ColumnLayout {
-                spacing: 16
+                spacing: 12
                 Label { text: "These settings apply to all projects."; color: palette.placeholderText }
                 RowLayout {
                     Layout.fillWidth: true
@@ -155,6 +158,11 @@ UiDialog {
                         Label { text: "Category preview"; color: palette.placeholderText; font.pixelSize: panel.font.pixelSize - 1 }
                         Label { text: "LED Indication - Discrete"; font.pixelSize: panel.categoryLabelSize }
                     }
+                }
+                UiCheck {
+                    id: rememberFilters
+                    objectName: "rememberCategoryFilters"
+                    text: "Remember category filters"
                 }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: palette.mid }
                 RowLayout {

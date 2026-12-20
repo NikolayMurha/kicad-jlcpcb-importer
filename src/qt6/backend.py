@@ -99,6 +99,7 @@ class Backend(QObject, ProjectTools):
     libraryNameChanged = Signal()
     historyChanged = Signal()
     favoritesChanged = Signal()
+    rememberCategoryFiltersChanged = Signal()
     textSizeChanged = Signal()
     cacheChanged = Signal()
     cacheCleared = Signal()
@@ -417,6 +418,45 @@ class Backend(QObject, ProjectTools):
     @Slot(str)
     def _image_done(self, code):
         self._pending_images.discard(code)
+
+    @Property(bool, notify=rememberCategoryFiltersChanged)
+    def rememberCategoryFilters(self):
+        return self._history.value("categories/rememberFilters", False, type=bool)
+
+    @Slot(bool, result=bool)
+    def setRememberCategoryFilters(self, enabled):
+        self._history.setValue("categories/rememberFilters", enabled)
+        self._history.sync()
+        if self._history.status() != QSettings.NoError:
+            self.result.emit("Error", "Could not save the category filter preference.")
+            return False
+        self.rememberCategoryFiltersChanged.emit()
+        return True
+
+    def _facet_key(self, first, second):
+        key = sha256(json.dumps([first, second]).encode()).hexdigest()
+        return f"attributes/{self._history_key}/{key}"
+
+    @Slot(str, str, "QVariantMap")
+    def saveFacets(self, first, second, filters):
+        if not first or not self.rememberCategoryFilters:
+            return
+        key = self._facet_key(first, second)
+        if filters:
+            self._history.setValue(key, json.dumps(filters))
+        else:
+            self._history.remove(key)
+        self._history.sync()
+
+    @Slot(str, str, result="QVariantMap")
+    def savedFacets(self, first, second):
+        if not first or not self.rememberCategoryFilters:
+            return {}
+        try:
+            saved = json.loads(self._history.value(self._facet_key(first, second), "{}"))
+            return saved if isinstance(saved, dict) else {}
+        except (TypeError, ValueError):
+            return {}
 
     @Slot(str, str, str, result=str)
     def rangeError(self, low, high, unit):

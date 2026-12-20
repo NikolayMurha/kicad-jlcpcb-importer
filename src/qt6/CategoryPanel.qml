@@ -41,6 +41,13 @@ Rectangle {
         return {key:key, title:attributeLabel(key) + " · " + values.join(", ")}
     })
     signal changed()
+    Connections {
+        target: panel.bridge
+        function onRememberCategoryFiltersChanged() {
+            if (panel.bridge.rememberCategoryFilters && panel.chips.length)
+                panel.bridge.saveFacets(panel.category, panel.subcategory, panel.filters)
+        }
+    }
     color: palette.window
     clip: true
     component FavoriteButton: UiButton {
@@ -104,8 +111,8 @@ Rectangle {
     function choose(first, second, refresh = true) {
         browsing = !first
         if (!first) find.clear()
-        if (first === category && second === subcategory && !chips.length) return
-        filters = ({})
+        if (!first && !category) return
+        filters = first ? bridge.savedFacets(first, second) : ({})
         facets = []
         category = first
         subcategory = second
@@ -116,10 +123,12 @@ Rectangle {
         if (!values.length && !low && !high) delete next[key]
         else next[key] = {values, min:low, max:high}
         filters = next
+        bridge.saveFacets(category, subcategory, filters)
         changed()
     }
     function clearAttributes() {
         filters = ({})
+        bridge.saveFacets(category, subcategory, filters)
         changed()
     }
     function edit(facet) {
