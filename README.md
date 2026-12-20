@@ -13,7 +13,7 @@ and territorial integrity. You can support Ukraine through [UNITED24](https://u2
 
 ## Qt 6 beta
 
-**This branch previews parametric search for Qt 6.** The PySide6 and QML interface runs
+**Beta 3 adds parametric search, favorite categories and live stock and price updates.** The PySide6 and QML interface runs
 [as a KiCad IPC plugin](#use-the-qt-plugin-in-kicad-10) or
 [as a standalone window](#run-the-standalone-app). The existing
 [Classic plugin](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/main)
@@ -26,7 +26,7 @@ uses wxPython. Classic and Qt have separate PCM packages and can run side by sid
 ### Install the beta ZIP
 
 Download the **JLCPCB-Importer-QT** ZIP from the
-[Qt beta release](https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/tag/qt6-2026.12.18-beta.2).
+[Qt beta release](https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/tag/qt6-2026.12.20-beta.3).
 Extract the included `kicad-jlcpcb-importer-QT` folder into the KiCad 10
 plugins directory for your platform.
 
@@ -39,7 +39,7 @@ the plugins directory. If you already use the development symlink,
 keep only one copy of the Qt plugin. Classic can stay installed.
 
 Enable the IPC API in **Preferences → Preferences → Plugins** and restart
-KiCad. Allow it to install dependencies, open a board and select
+KiCad. Allow it to install dependencies, open a board or a schematic in KiCad 10.0.9 and select
 **Tools → External Plugins → JLCPCB Importer QT**. This beta shares
 project files with Classic. Back up the project before using cleanup
 and finish each import before switching between plugins.
@@ -292,10 +292,10 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Fusi
   python3 -m unittest src.qt6.test_window src.qt6.test_parametric src.qt6.test_ipc src.qt6.test_photo_cache src.qt6.test_quotes src.core.test_cleanup src.test_cli
 ```
 
-The [current PCM workflow](.github/workflows/kicad-pcm.yml) packages the
-root [Classic manifest](plugin.json). The QT development launcher uses a
-[separate manifest](qt-plugin/plugin.json). Build the separate Qt ZIP from a clean checkout
-with `python3 PCM/create_qt_archive.py`.
+Build the Qt ZIP from a clean checkout with `python3 PCM/create_qt_archive.py`.
+It combines the shared launcher with the [KiCad 10 manifest and dependencies](qt-plugin-10/).
+The [Qt PCM workflow](.github/workflows/qt-pcm.yml) packages this ZIP when a
+`qt6-` release is published. [Classic packaging](.github/workflows/kicad-pcm.yml) runs separately.
 
 The [catalog builder](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/catalog)
 is shared by Classic and Qt. Both use the same daily database releases.
