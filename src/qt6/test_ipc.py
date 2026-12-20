@@ -115,13 +115,23 @@ class QtPluginTest(unittest.TestCase):
 
     def test_separate_plugin_launches_current_board(self):
         root = Path(__file__).resolve().parents[2]
+        for directory in ("qt-plugin-10", "qt-plugin"):
+            with self.subTest(directory=directory):
+                self._check_board_launch(root, directory)
+
+    def _check_board_launch(self, root, directory):
         with TemporaryDirectory(dir=root) as temp:
             project = Path(temp)
             plugin = project / "kicad-jlcpcb-importer-QT"
-            plugin.symlink_to(root / "qt-plugin", target_is_directory=True)
+            plugin.symlink_to(root / directory, target_is_directory=True)
             manifest = json.loads((plugin / "plugin.json").read_text("utf8"))
             identifier = manifest["identifier"]
             self.assertNotEqual(identifier, PLUGIN_IDENTIFIER)
+            if directory == "qt-plugin-10":
+                nightly = json.loads((root / "qt-plugin" / "plugin.json").read_text("utf8"))
+                self.assertEqual(identifier, nightly["identifier"])
+                self.assertEqual(manifest["actions"], [a for a in nightly["actions"] if a["scopes"] == ["pcb"]])
+                self.assertTrue((plugin / "requirements.txt").is_file())
             action = manifest["actions"][0]
             self.assertEqual(action["name"], "JLCPCB Importer QT")
             self.assertEqual(action["scopes"], ["pcb"])
@@ -139,8 +149,9 @@ class QtPluginTest(unittest.TestCase):
             with patch.dict(sys.modules, modules), patch.object(sys, "path", list(sys.path)), \
                     patch.dict(os.environ, KICAD_API_SOCKET="simulated"), \
                     patch.object(SingleInstanceCoordinator, "for_kicad_environment") as factory:
-                entry = runpy.run_path(str(plugin / action["entrypoint"]))
-                self.assertEqual(entry["main"](), 0)
+                with self.assertRaises(SystemExit) as status:
+                    runpy.run_path(str(plugin / action["entrypoint"]), run_name="__main__")
+                self.assertEqual(status.exception.code, 0)
                 factory.assert_called_once_with(identifier)
                 client.get_plugin_settings_path.assert_called_once_with(identifier)
                 self.assertEqual(api.KiCad.call_args.kwargs["client_name"], identifier)

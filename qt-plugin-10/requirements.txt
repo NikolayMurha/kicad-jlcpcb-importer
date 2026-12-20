@@ -1,0 +1,8 @@
+# KiCad creates an independent environment for the QT plugin.
+kicad-python>=0.6,<1
+PySide6-Essentials>=6.8,<7
+requests
+pycryptodome
+openpyxl
+cadquery-ocp>=7.7,<8
+numpy>=1.23

@@ -46,14 +46,14 @@ and finish each import before switching between plugins.
 
 ### Run from a development checkout
 
-1. Keep a checkout of this branch in a permanent location. The launcher in
-   [qt-plugin](qt-plugin/) loads the application from the adjacent [src](src/)
-   directory. Copying just the launcher folder leaves the application behind.
+1. Keep a checkout of this branch in a permanent location. The [KiCad 10.0
+   launcher](qt-plugin-10/) registers only the PCB action. It shares the
+   [Qt launcher](qt-plugin/) and [application code](src/) with KiCad 10.99.
 2. Enable the IPC API in **Preferences → Preferences → Plugins**.
-3. From the checkout root, link **only** `qt-plugin` into KiCad's IPC plugins
+3. From the checkout root, link **only** `qt-plugin-10` into KiCad 10.0's IPC plugins
    directory. Choose the command for your platform below.
 4. Restart KiCad and allow it to set up the QT plugin's
-   [Python dependencies](qt-plugin/requirements.txt). Open a board and choose
+   [Python dependencies](qt-plugin-10/requirements.txt). Open a board and choose
    **Tools → External Plugins → JLCPCB Importer QT** in the PCB Editor.
 
 The QT plugin opens the active board's project. It has its own plugin ID and
@@ -65,7 +65,7 @@ and library files, so finish an import in one before using the other.
 ```sh
 plugins="$HOME/Documents/KiCad/10.0/plugins"
 mkdir -p "$plugins"
-ln -s "$PWD/qt-plugin" "$plugins/kicad-jlcpcb-importer-QT"
+ln -s "$PWD/qt-plugin-10" "$plugins/kicad-jlcpcb-importer-QT"
 ```
 
 ### Linux
@@ -73,7 +73,7 @@ ln -s "$PWD/qt-plugin" "$plugins/kicad-jlcpcb-importer-QT"
 ```sh
 plugins="$HOME/.local/share/kicad/10.0/plugins"
 mkdir -p "$plugins"
-ln -s "$PWD/qt-plugin" "$plugins/kicad-jlcpcb-importer-QT"
+ln -s "$PWD/qt-plugin-10" "$plugins/kicad-jlcpcb-importer-QT"
 ```
 
 ### Windows PowerShell
@@ -81,18 +81,19 @@ ln -s "$PWD/qt-plugin" "$plugins/kicad-jlcpcb-importer-QT"
 ```powershell
 $plugins = Join-Path $env:APPDATA 'kicad\10.0\plugins'
 New-Item -ItemType Directory -Force -Path $plugins
-New-Item -ItemType Junction -Path (Join-Path $plugins 'kicad-jlcpcb-importer-QT') -Target (Resolve-Path '.\qt-plugin').Path
+New-Item -ItemType Junction -Path (Join-Path $plugins 'kicad-jlcpcb-importer-QT') -Target (Resolve-Path '.\qt-plugin-10').Path
 ```
 
-If the link already exists and points to this checkout, skip the link step.
+If the KiCad 10.0 link still points to `qt-plugin`, retarget it to `qt-plugin-10`.
+KiCad 10.0.9 can display a schematic action even though its schematic API
+cannot launch the importer.
 Reopen the QT window after Python or QML edits. Restart KiCad after changes
 to the plugin manifest or dependencies.
 
 ### Place symbols in the Schematic Editor (development checkout)
 
-The same plugin supports the KiCad 10 PCB Editor and the schematic IPC API
-tested in KiCad 10.99. For the nightly build, link the same `qt-plugin`
-directory under `10.99/plugins` and allow KiCad to install the pinned
+For KiCad 10.99, link `qt-plugin` under `10.99/plugins` to enable both the
+PCB and schematic actions. Allow KiCad to install the pinned
 `kicad-python-nightly` dependency. This feature is not in the beta ZIP above.
 
 1. Open a saved project in the Schematic Editor and launch **JLCPCB Importer QT**.
