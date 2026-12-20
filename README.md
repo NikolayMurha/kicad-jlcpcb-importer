@@ -171,7 +171,7 @@ This plugin makes use of a lot of icons from the excellent [Material Design Icon
 Make sure you make use of pre-commit hooks in order to format everything nicely with `black`
 In the near future I'll add `ruff` / `pylint` and possibly other pre-commit-hooks that enforce nice and clean code style.
 
-## Release versioning
+## Classic release versioning
 
 Plugin releases use calendar versions in the exact form `YYYY.MM.DD`, without a
 `v` prefix. Only one release is created per calendar date.
@@ -187,6 +187,24 @@ The PCM workflow checks out the tag rather than a branch, validates the calendar
 date, verifies that `VERSION` matches the tag, and then publishes
 `KiCAD-PCM-YYYY.MM.DD.zip`. A manual PCM workflow run also requires an existing
 release tag and packages that tag only.
+
+## Qt releases
+
+1. Set `qt-plugin/VERSION` on the Qt branch and push the matching
+   `qt6-YYYY.MM.DD-beta.N` or `qt6-YYYY.MM.DD` tag. The tag starts a check
+   without publishing anything.
+2. In **Actions → Qt release and PCM → Run workflow**, select **main**,
+   enter the tag and choose **publish**. Supply release notes or use the
+   tag message. The default **check** mode only runs the tests.
+3. The workflow builds both ZIPs from the tag. A Windows runner installs the
+   PCM dependencies and opens and closes the packaged Qt window twice,
+   offscreen and with the Windows Qt backend. The test simulates KiCad IPC.
+   Only a successful run can publish those ZIPs and update the PCM repository.
+   Beta tags create prereleases. Classic keeps its latest-release designation.
+
+Publishing directly on GitHub bypasses the pre-release check. For that path,
+attach the standalone Qt ZIP before publishing. Windows still checks the PCM
+package before distribution. Use **pcm** to package an existing release.
 
 ## Notes
 
