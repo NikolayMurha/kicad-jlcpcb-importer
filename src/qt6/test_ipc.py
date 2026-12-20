@@ -16,6 +16,21 @@ from ..core.single_instance import SingleInstanceCoordinator
 from ..core.test_kicad_ipc import _FakeClient
 
 
+class _ApiError(Exception):
+    code = 5
+
+
+def _schematic_modules(client, run_window):
+    return {
+        "kipy": SimpleNamespace(KiCad=Mock(return_value=client)),
+        "kipy.kicad": SimpleNamespace(DocumentType=SimpleNamespace(DOCTYPE_SCHEMATIC=2),
+                                      DocumentSpecifier=SimpleNamespace),
+        "kipy.errors": SimpleNamespace(ApiError=_ApiError),
+        "kipy.proto.common.envelope_pb2": SimpleNamespace(AS_UNHANDLED=5),
+        "src.qt6.__main__": SimpleNamespace(run_window=run_window),
+    }
+
+
 class QtPluginTest(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "Unix socket paths")
     def test_stage_socket_is_short_and_cleaned_up_on_timeout(self):
@@ -64,11 +79,7 @@ class QtPluginTest(unittest.TestCase):
         document = SimpleNamespace(project=SimpleNamespace(path=str(root), name="demo"))
         client.get_open_documents = Mock(return_value=[document])
         run_window = Mock(return_value=0)
-        modules = {
-            "kipy": SimpleNamespace(KiCad=Mock(return_value=client)),
-            "kipy.kicad": SimpleNamespace(DocumentType=SimpleNamespace(DOCTYPE_SCHEMATIC=2)),
-            "src.qt6.__main__": SimpleNamespace(run_window=run_window),
-        }
+        modules = _schematic_modules(client, run_window)
         with patch.dict(sys.modules, modules), patch.object(sys, "path", [str(plugin), *sys.path]), \
                 patch.dict(os.environ, KICAD_API_SOCKET="simulated"), \
                 patch.object(SingleInstanceCoordinator, "for_kicad_environment") as factory:
@@ -89,6 +100,45 @@ class QtPluginTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "single saved schematic"):
                 provider.check_project()
             client.get_board.assert_not_called()
+
+    def test_schematic_10_uses_manager_directory_without_board_or_placement(self):
+        plugin = Path(__file__).resolve().parents[2] / "qt-plugin-10"
+        manifest = json.loads((plugin / "plugin.json").read_text("utf8"))
+        action, = [a for a in manifest["actions"] if a["scopes"] == ["schematic"]]
+        with TemporaryDirectory(dir=".") as temp:
+            project = Path(temp).resolve()
+            (project / "Demo.kicad_pro").write_text("{}")
+            client = _FakeClient(str(project))
+            client.ping = Mock()
+            client.get_board = Mock(side_effect=AssertionError("PCB access"))
+            client.get_project = Mock()
+            expand = client.get_project.return_value.expand_text_variables
+            expand.return_value = [str(project), "Demo"]
+            run_window = Mock(return_value=0)
+            with patch.dict(sys.modules, _schematic_modules(client, run_window)), \
+                    patch.object(sys, "path", [str(plugin), *sys.path]), \
+                    patch.dict(os.environ, KICAD_API_SOCKET="simulated"), \
+                    patch.object(SingleInstanceCoordinator, "for_kicad_environment"):
+                with self.assertRaises(SystemExit) as status:
+                    runpy.run_path(str(plugin / action["entrypoint"]), run_name="__main__")
+                self.assertEqual(status.exception.code, 0)
+                self.assertEqual(run_window.call_args.args, (project,))
+                self.assertIsNone(run_window.call_args.kwargs["schematic"])
+                self.assertEqual(os.environ["KIPRJMOD"], str(project))
+                client.get_board.assert_not_called()
+                expand.return_value = ["${KIPRJMOD}", "Demo"]
+                self.assertEqual(SchematicIpcProvider.for_launch("test"), (None, None))
+
+    def test_standalone_schematic_asks_for_project_only_for_missing_api(self):
+        client = Mock()
+        client.ping.side_effect = _ApiError()
+        with patch.dict(sys.modules, _schematic_modules(client, Mock())), \
+                patch.dict(os.environ, KICAD_API_SOCKET="simulated", KICAD_USER_SETTINGS_PATH="settings"):
+            self.assertEqual(SchematicIpcProvider.for_launch("test"), (None, None))
+            self.assertEqual(Path(os.environ["JLCPCB_PLUGIN_SETTINGS_PATH"]), Path("settings/plugins/test"))
+            client.ping.side_effect.code = 6
+            with self.assertRaises(_ApiError):
+                SchematicIpcProvider.for_launch("test")
 
     def test_symbol_lookup_prefers_configured_library_and_uses_table_alias(self):
         with TemporaryDirectory(dir=".") as temp:
@@ -130,7 +180,7 @@ class QtPluginTest(unittest.TestCase):
             if directory == "qt-plugin-10":
                 nightly = json.loads((root / "qt-plugin" / "plugin.json").read_text("utf8"))
                 self.assertEqual(identifier, nightly["identifier"])
-                self.assertEqual(manifest["actions"], [a for a in nightly["actions"] if a["scopes"] == ["pcb"]])
+                self.assertEqual(manifest["actions"][0], nightly["actions"][0])
                 self.assertTrue((plugin / "requirements.txt").is_file())
             action = manifest["actions"][0]
             self.assertEqual(action["name"], "JLCPCB Importer QT")

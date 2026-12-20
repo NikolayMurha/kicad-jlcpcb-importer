@@ -95,6 +95,54 @@ class SchematicIpcProvider(KicadIpcProvider):
     # The first symbol insertion can load the editor's library cache.
     timeout_ms = 15000
 
+    @classmethod
+    def for_launch(cls, identifier):
+        """Return the import directory and, only on supported editors, a placement provider."""
+        from kipy.errors import ApiError
+        from kipy.proto.common.envelope_pb2 import AS_UNHANDLED
+
+        try:
+            provider = cls.connect(identifier)
+            placement = provider.get_version()[:2] >= (10, 99)
+            if not placement:
+                provider._context = provider._manager_project()
+                if provider._context is None:
+                    os.environ["JLCPCB_PLUGIN_SETTINGS_PATH"] = str(provider.get_plugin_settings_path())
+                    return None, None
+        except ApiError as exc:
+            if exc.code != AS_UNHANDLED:
+                raise
+            # Standalone Eeschema 10 lacks the common IPC handlers, even Ping.
+            # The returned schematic basename alone cannot identify a project.
+            from .sym_lib_reader import get_user_settings_path
+
+            settings = get_user_settings_path()
+            if settings:
+                os.environ["JLCPCB_PLUGIN_SETTINGS_PATH"] = str(settings / "plugins" / identifier)
+            return None, None
+
+        provider.prepare_environment()
+        project = provider.get_project_context().project_path
+        if not project.is_dir():
+            raise RuntimeError(f"KiCad project directory is unavailable: {project}")
+        return project, provider if placement else None
+
+    def _manager_project(self):
+        """KiCad 10.0 can expand KIPRJMOD without an open PCB."""
+        from kipy.kicad import DocumentSpecifier, DocumentType
+
+        document = DocumentSpecifier(type=DocumentType.DOCTYPE_SCHEMATIC)
+        values = self.client.get_project(document).expand_text_variables(
+            ["${KIPRJMOD}", "${PROJECTNAME}"], expand_env_vars=True
+        )
+        if len(values) != 2:
+            return None
+        directory, name = values
+        path = Path(directory)
+        if not path.is_absolute() or not name or not (path / f"{name}.kicad_pro").is_file():
+            return None
+        return ProjectContext(path, "", f"{name}.kicad_sch")
+
     def _active_document(self):
         from kipy.kicad import DocumentType
 

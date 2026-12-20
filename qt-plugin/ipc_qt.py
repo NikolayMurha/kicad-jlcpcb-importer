@@ -21,22 +21,20 @@ def main(*, schematic=False):
     try:
         if not coordinator.acquire():
             return 0
-        provider_type = KicadIpcProvider
+        from src.qt6.__main__ import run_window
+
         if schematic:
             from src.core.schematic_ipc import SchematicIpcProvider
 
-            provider_type = SchematicIpcProvider
-        provider = provider_type.connect(identifier)
+            project, placement = SchematicIpcProvider.for_launch(identifier)
+            return run_window(project, name=manifest["name"] + " · Schematic",
+                              coordinator=coordinator, schematic=placement)
+        provider = KicadIpcProvider.connect(identifier)
         provider.prepare_environment()
         project = provider.get_project_context().project_path
         if not project.is_dir():
             raise RuntimeError(f"KiCad project directory is unavailable: {project}")
 
-        from src.qt6.__main__ import run_window
-
-        if schematic:
-            return run_window(project, name=manifest["name"] + " · Schematic",
-                              coordinator=coordinator, schematic=provider)
         return run_window(project, name=manifest["name"], coordinator=coordinator)
     finally:
         coordinator.close()

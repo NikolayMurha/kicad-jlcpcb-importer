@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 from pathlib import Path
 import sys
 
@@ -82,7 +83,20 @@ class WindowEvents(QObject):
 
 def run_window(project, *, offline=False, name="JLCPCB Importer", coordinator=None, schematic=None):
     QQuickStyle.setStyle("Fusion")
-    app = QGuiApplication([sys.argv[0]])
+    if project is None:
+        from PySide6.QtWidgets import QApplication, QFileDialog
+
+        app = QApplication([sys.argv[0]])
+        filename, _ = QFileDialog.getOpenFileName(
+            None, "Choose the KiCad project for library imports", "",
+            "KiCad project or root schematic (*.kicad_pro *.kicad_sch)"
+        )
+        if not filename:
+            return 0
+        project = Path(filename).resolve().parent
+        os.environ["KIPRJMOD"] = str(project)
+    else:
+        app = QGuiApplication([sys.argv[0]])
     app.setApplicationName(name)
     app.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[2] / "qt-plugin" / "chip_48.png")))
     backend = Backend(project, offline, schematic=schematic)

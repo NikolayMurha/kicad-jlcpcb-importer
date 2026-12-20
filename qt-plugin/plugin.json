@@ -21,7 +21,7 @@
         {
             "identifier": "open-importer-qt-schematic",
             "name": "JLCPCB Importer QT",
-            "description": "Import and place components on the active schematic",
+            "description": "Import components and place symbols in supported schematic editors",
             "show-button": true,
             "scopes": ["schematic"],
             "entrypoint": "ipc_schematic.py",

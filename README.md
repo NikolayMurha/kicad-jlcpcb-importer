@@ -46,19 +46,23 @@ and finish each import before switching between plugins.
 
 ### Run from a development checkout
 
-1. Keep a checkout of this branch in a permanent location. The [KiCad 10.0
-   launcher](qt-plugin-10/) registers only the PCB action. It shares the
-   [Qt launcher](qt-plugin/) and [application code](src/) with KiCad 10.99.
+1. Keep a checkout of this branch in a permanent location. The
+   [KiCad 10.0 launcher](qt-plugin-10/) shares the [Qt launcher](qt-plugin/)
+   and [application code](src/) with KiCad 10.99.
 2. Enable the IPC API in **Preferences → Preferences → Plugins**.
 3. From the checkout root, link **only** `qt-plugin-10` into KiCad 10.0's IPC plugins
    directory. Choose the command for your platform below.
 4. Restart KiCad and allow it to set up the QT plugin's
-   [Python dependencies](qt-plugin-10/requirements.txt). Open a board and choose
-   **Tools → External Plugins → JLCPCB Importer QT** in the PCB Editor.
+   [Python dependencies](qt-plugin-10/requirements.txt). Open a board or
+   schematic and click **JLCPCB Importer QT** on the toolbar.
 
-The QT plugin opens the active board's project. It has its own plugin ID and
-Python environment. Both interfaces can write to the same project settings
-and library files, so finish an import in one before using the other.
+In KiCad 10.0.9, both editors open the same search and import interface.
+The Schematic Editor action uses the project manager's active directory
+even when the PCB is closed. If the editor is running on its own and
+KiCad cannot supply the directory, choose the project's `.kicad_pro` file
+or its root `.kicad_sch` file. **Import** writes to the libraries and leaves
+the schematic unchanged. Use KiCad's **Add Symbol** tool to place the part.
+Finish an import in one window before starting another.
 
 ### macOS
 
@@ -85,8 +89,6 @@ New-Item -ItemType Junction -Path (Join-Path $plugins 'kicad-jlcpcb-importer-QT'
 ```
 
 If the KiCad 10.0 link still points to `qt-plugin`, retarget it to `qt-plugin-10`.
-KiCad 10.0.9 can display a schematic action even though its schematic API
-cannot launch the importer.
 Reopen the QT window after Python or QML edits. Restart KiCad after changes
 to the plugin manifest or dependencies.
 
