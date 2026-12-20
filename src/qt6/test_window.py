@@ -100,7 +100,7 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(panel.property("textSize"), 20)
         self.assertEqual(window.property("bodySize"), 18)
         self.assertEqual(backend.textSizeLevel, 0)
-        self.assertFalse(backend.rememberCategoryFilters)
+        self.assertTrue(backend.rememberCategoryFilters)
         click("rememberCategoryFilters")
         settings.close()
         QTest.qWait(100)
@@ -108,7 +108,7 @@ class WindowTest(unittest.TestCase):
         settings.edit()
         QTest.qWait(80)
         click("pluginTab")
-        self.assertFalse(settings.findChild(QObject, "rememberCategoryFilters").property("checked"))
+        self.assertTrue(settings.findChild(QObject, "rememberCategoryFilters").property("checked"))
         click("rememberCategoryFilters")
         click("smallerText")
         self.assertFalse(settings.findChild(QObject, "smallerText").isEnabled())
@@ -122,18 +122,17 @@ class WindowTest(unittest.TestCase):
         other = Backend(root / "another-project", True)
         self.addCleanup(other.shutdown)
         self.assertEqual(other.textSizeLevel, 1)
-        self.assertTrue(other.rememberCategoryFilters)
+        self.assertFalse(other.rememberCategoryFilters)
         window.close()
         del window, engine
 
-    def test_category_filters_are_opt_in_and_scoped_to_project_and_category(self):
+    def test_category_filters_persist_by_default_per_project_and_category(self):
         root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
         self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
         category = ("Passives", "Resistors")
         filters = {"Resistance": {"values": [], "min": "10k", "max": ""}}
         backend = Backend(root, True)
         self.addCleanup(backend.shutdown)
-        self.assertTrue(backend.setRememberCategoryFilters(True))
         backend.saveFacets(*category, filters)
         reopened = Backend(root, True)
         self.addCleanup(reopened.shutdown)
@@ -385,6 +384,7 @@ class WindowTest(unittest.TestCase):
         tree = window.findChild(QObject, "categoryList")
         panel = window.findChild(QObject, "categoryPanel")
         panel.setProperty("categoryCounts", {"Passives": {"": 1249, "Resistors": 1234}})
+        self.assertTrue(backend.setRememberCategoryFilters(False))
         search.setProperty("text", "Resist")
         settle()
         self.assertEqual(tree.property("count"), 3)

@@ -421,7 +421,7 @@ class Backend(QObject, ProjectTools):
 
     @Property(bool, notify=rememberCategoryFiltersChanged)
     def rememberCategoryFilters(self):
-        return self._history.value("categories/rememberFilters", False, type=bool)
+        return self._history.value("categories/rememberFilters", True, type=bool)
 
     @Slot(bool, result=bool)
     def setRememberCategoryFilters(self, enabled):

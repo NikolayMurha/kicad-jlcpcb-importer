@@ -173,9 +173,9 @@ check `0402` and `0603`, then click **Apply**. Select **Resistance** and enter
 - Numeric ranges include both endpoints and accept SI prefixes such as `50mW`
   or `100nF`. Composite values such as `3V~30V` are available as exact choices.
 - Click a filter chip to remove it. **Clear filters** resets the attributes for
-  the current category. By default, categories open without attribute filters.
-  Enable **Settings → Plugin → Remember category filters** to restore the last
-  choices for each project and category, including when opening a favorite.
+  the current category. By default, Qt restores filters for each project and
+  category, including favorites. To open categories without saved filters,
+  turn off **Settings → Plugin → Remember category filters**.
 - When the database includes a compatible attribute index, Qt reads it directly.
   Older catalogs build a local index on the first visit to each category. Large
   categories may take several seconds. Updating the catalog invalidates this cache.
