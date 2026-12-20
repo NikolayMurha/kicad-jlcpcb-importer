@@ -1,38 +1,150 @@
-name: Qt PCM packaging
+name: Qt release and PCM
+run-name: Qt ${{ github.event.release.tag_name || inputs.tag || github.ref_name }} · ${{ github.event_name == 'release' && 'pcm' || inputs.mode || 'check' }}
 on:
+  push:
+    tags: ['qt6-*']
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing Qt release tag
+        description: Existing Qt tag (qt6-YYYY.MM.DD or qt6-YYYY.MM.DD-beta.N)
         required: true
         type: string
+      mode:
+        description: Check only, publish a new GitHub release and PCM, or package an existing release
+        type: choice
+        options: [check, publish, pcm]
+        default: check
+      notes:
+        description: Optional release notes for publish
+        type: string
 permissions:
-  contents: write
+  contents: read
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+  MODE: ${{ github.event_name == 'release' && 'pcm' || inputs.mode || 'check' }}
+
 jobs:
-  package:
-    if: startsWith(github.event.release.tag_name || inputs.tag, 'qt6-')
+  build:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'qt6-')
     runs-on: ubuntu-24.04
-    env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    outputs:
+      sha: ${{ steps.package.outputs.sha }}
+      pcm_hash: ${{ steps.package.outputs.DOWNLOAD_SHA256 }}
+      pcm_size: ${{ steps.package.outputs.DOWNLOAD_SIZE }}
+      install_size: ${{ steps.package.outputs.INSTALL_SIZE }}
+      url: ${{ steps.package.outputs.DOWNLOAD_URL }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Validate Qt tag
+        run: |
+          [[ "$TAG" =~ ^qt6-[0-9]{4}\.[0-9]{2}\.[0-9]{2}(-beta\.[0-9]+)?$ ]]
+      - uses: actions/checkout@v6
         with:
           ref: main
           persist-credentials: false
-      - name: Package the standalone Qt release for PCM
+          sparse-checkout: PCM
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: source
+          persist-credentials: false
+      - name: Build the standalone archive from the tag
+        if: env.MODE != 'pcm'
+        run: |
+          test "$(cat source/qt-plugin/VERSION)" = "$TAG"
+          python3 source/PCM/create_qt_archive.py
+          cp "source/cache/JLCPCB-Importer-QT-${TAG#qt6-}.zip" .
+      - name: Use the standalone ZIP from an existing release
+        if: env.MODE == 'pcm'
         env:
           GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --pattern "JLCPCB-Importer-QT-${TAG#qt6-}.zip"
+      - name: Prepare the PCM archive
+        id: package
+        run: |
+          echo "sha=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          GITHUB_ENV="$GITHUB_OUTPUT" python3 PCM/package_qt.py "$TAG"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qt-packages
+          path: |
+            JLCPCB-Importer-QT-*.zip
+            KiCAD-PCM-QT-*.zip
+            PCM/verify_qt_windows.py
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: qt-packages
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Verify and unpack the PCM archive
+        env:
+          EXPECTED: ${{ needs.build.outputs.pcm_hash }}
+        run: |
+          $zip = "KiCAD-PCM-QT-$($env:TAG.Substring(4)).zip"
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:EXPECTED) { throw 'Unexpected package digest' }
+          Expand-Archive $zip -DestinationPath package
+      - name: Install the packaged dependencies
+        run: python -m pip install -r package/plugins/requirements.txt
+      - name: Open and close the PCB importer with simulated KiCad IPC
+        env:
+          QT_QUICK_BACKEND: software
+          QML_DISABLE_DISK_CACHE: '1'
+          QT_QUICK_CONTROLS_STYLE: Fusion
+        run: |
+          foreach ($platform in 'offscreen','windows') {
+            $env:QT_QPA_PLATFORM = $platform
+            python PCM/verify_qt_windows.py
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+  publish:
+    needs: [build, windows]
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'publish' || inputs.mode == 'pcm'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: qt-packages
+      - name: Publish only the tested archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TESTED_SHA: ${{ needs.build.outputs.sha }}
+          EXPECTED: ${{ needs.build.outputs.pcm_hash }}
+          NOTES: ${{ inputs.notes }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^qt6-[0-9]{4}\.[0-9]{2}\.[0-9]{2}(-beta\.[0-9]+)?$ ]]
-          gh release download "$TAG" --pattern "JLCPCB-Importer-QT-${TAG#qt6-}.zip"
-          python3 PCM/package_qt.py "$TAG"
-          gh release upload "$TAG" "KiCAD-PCM-QT-${TAG#qt6-}.zip"
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$TESTED_SHA"
+          pcm="KiCAD-PCM-QT-${TAG#qt6-}.zip"
+          echo "$EXPECTED  $pcm" | sha256sum --check
+          if [[ "$MODE" == publish ]]; then
+            flags=(--verify-tag --latest=false --title "Qt 6 ${TAG#qt6-}")
+            if [[ "$TAG" == *-beta.* ]]; then flags+=(--prerelease); fi
+            if [[ -n "$NOTES" ]]; then flags+=(--notes "$NOTES"); else flags+=(--notes-from-tag); fi
+            gh release create "$TAG" "${flags[@]}" "JLCPCB-Importer-QT-${TAG#qt6-}.zip" "$pcm"
+          else
+            gh release upload "$TAG" "$pcm"
+          fi
       - name: Update the Qt entry in the PCM repository
         env:
           GH_TOKEN: ${{ secrets.PERSONAL_TOKEN }}
+          DOWNLOAD_SHA256: ${{ needs.build.outputs.pcm_hash }}
+          DOWNLOAD_SIZE: ${{ needs.build.outputs.pcm_size }}
+          DOWNLOAD_URL: ${{ needs.build.outputs.url }}
+          INSTALL_SIZE: ${{ needs.build.outputs.install_size }}
         run: |
           gh workflow run rebuild.yml -R NikolayMurha/kicad-repository --ref main \
             -f VERSION="$TAG" -f DOWNLOAD_SHA256="$DOWNLOAD_SHA256" \
