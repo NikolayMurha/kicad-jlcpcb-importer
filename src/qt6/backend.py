@@ -1,7 +1,6 @@
 """Qt boundary for catalog, project and library operations."""
 
 from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
 from hashlib import sha256
 import json
 import sqlite3
@@ -26,14 +25,15 @@ from ..core.sym_lib_reader import get_connected_elibz_libs, get_connected_fp_lib
 from ..core.catalog import Catalog
 from ..core.standalone import load_settings, import_parts
 from .photo_cache import PhotoCache, PhotoProvider
+from .quotes import PartCache, quote
+from .parametric import CategoryIndex, attribute_labels, bounds
 
 
-@lru_cache(maxsize=512)
 def details(code):
     api = LCSC_API()
     response = api.get_part_data(code)
-    if not response["success"]:
-        raise ValueError(response["msg"])
+    if not response["success"] or response["data"].get("success") is False:
+        raise ValueError(response.get("msg", "Details unavailable"))
     data = response["data"]["data"]
     photos = api.resolve_part_gallery(data)
     image = api.normalize_external_url(api.resolve_part_image_url(data, "320x320"))
@@ -88,18 +88,25 @@ class Backend(QObject, ProjectTools):
     result = Signal(str, "QVariant")
     message = Signal(str)
     progress = Signal(float)
+    placementStage = Signal(str)
+    indexing = Signal(int)
     partState = Signal(str, str, str)
+    quoteReady = Signal(str, "QVariantMap")
     picture = Signal(str, str, "QStringList")
     _completed = Signal(str, object, str)
     busyChanged = Signal()
     settingsChanged = Signal()
     libraryNameChanged = Signal()
     historyChanged = Signal()
+    favoritesChanged = Signal()
+    rememberCategoryFiltersChanged = Signal()
+    textSizeChanged = Signal()
     cacheChanged = Signal()
     cacheCleared = Signal()
 
-    def __init__(self, project, offline=False):
+    def __init__(self, project, offline=False, *, schematic=None):
         super().__init__()
+        self.schematic = schematic
         self.project_path = project
         self.offline = offline
         self.library = Catalog(get_plugin_data_path() / "parts-fts5.db")
@@ -128,6 +135,10 @@ class Backend(QObject, ProjectTools):
             self.photos = PhotoCache(get_plugin_cache_path())
         except (OSError, sqlite3.Error):
             self.photos = None
+        self._facets = CategoryIndex(get_plugin_cache_path())
+        self._counts = {}
+        self._parts = PartCache(get_plugin_cache_path())
+        self._selected = ThreadPoolExecutor(max_workers=1)
         self._images = ThreadPoolExecutor(max_workers=4)
         self._pending_images = set()
         self.picture.connect(self._image_done)
@@ -139,6 +150,65 @@ class Backend(QObject, ProjectTools):
     @Property("QStringList", notify=historyChanged)
     def searchHistory(self):
         return self._history.value(self._history_key, [], type=list)
+
+    @Property(int, notify=textSizeChanged)
+    def textSizeLevel(self):
+        try:
+            level = int(self._history.value("appearance/textSizeLevel", 0))
+        except (TypeError, ValueError):
+            return 0
+        return max(-1, min(2, level))
+
+    @Slot(int, result=bool)
+    def saveTextSize(self, level):
+        if not -1 <= level <= 2:
+            return False
+        self._history.setValue("appearance/textSizeLevel", level)
+        self._history.sync()
+        if self._history.status() != QSettings.NoError:
+            self.result.emit("Error", "Could not save the plugin text size.")
+            return False
+        self.textSizeChanged.emit()
+        return True
+
+    @Property("QVariantList", notify=favoritesChanged)
+    def favoriteCategories(self):
+        try:
+            items = json.loads(self._history.value("categories/favorites", "[]"))
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(items, list):
+            return []
+        return [item for item in items if isinstance(item, dict)
+                and isinstance(item.get("first"), str) and item["first"]
+                and isinstance(item.get("second"), str)]
+
+    @Slot(str, str, bool)
+    def setCategoryFavorite(self, first, second, enabled):
+        if not first:
+            return
+        # The schematic and board windows can be open at the same time.
+        self._history.sync()
+        item = dict(first=first, second=second)
+        favorites = self.favoriteCategories
+        if enabled and item not in favorites:
+            favorites.append(item)
+        elif not enabled:
+            favorites = [old for old in favorites if old != item]
+        self._history.setValue("categories/favorites", json.dumps(favorites))
+        self._history.sync()
+        if self._history.status() != QSettings.NoError:
+            self.log("Could not save category favorites to " + self._history.fileName())
+        self.favoritesChanged.emit()
+
+    @Slot(result=int)
+    def categoryWidth(self):
+        return self._history.value(f"layout/{self._history_key}/categoryWidth", 0, type=int)
+
+    @Slot(int)
+    def saveCategoryWidth(self, width):
+        self._history.setValue(f"layout/{self._history_key}/categoryWidth", width)
+        self._history.sync()
 
     def _write_history(self, queries):
         self._history.setValue(self._history_key, queries)
@@ -208,6 +278,21 @@ class Backend(QObject, ProjectTools):
     @Property(bool, constant=True)
     def online(self):
         return not self.offline
+
+    @Property(str, notify=settingsChanged)
+    def placementUnavailable(self):
+        if self.schematic is None:
+            return "Open the importer from the Schematic Editor to place symbols."
+        if not hasattr(self.schematic.client, "get_schematic"):
+            return "Recreate the Qt plugin environment in KiCad to enable schematic placement."
+        general = self.settings["general"]
+        if general["lib_format"] != "kicad" or general["library_scope"] == "system":
+            return "Placement requires a project or shared library in KiCad format."
+        return ""
+
+    @Property(bool, constant=True)
+    def schematicMode(self):
+        return self.schematic is not None
 
     @Property(str, notify=busyChanged)
     def busy(self):
@@ -285,7 +370,28 @@ class Backend(QObject, ProjectTools):
     @Slot()
     def shutdown(self):
         self._closing.set()
+        self._selected.shutdown(wait=False, cancel_futures=True)
         self._images.shutdown(wait=False, cancel_futures=True)
+
+    def _part(self, code):
+        try:
+            return self._parts.get(code, details, self.offline) or {}
+        except Exception:
+            # A blocked or malformed response must leave the local catalog usable.
+            return {}
+
+    @Slot(str, bool)
+    def refreshQuote(self, code, selected):
+        if self._closing.is_set() or parse_lcsc_ids(code) != [code]:
+            return
+
+        def load():
+            part = self._part(code)
+            update = quote(code, part.get("data", {}))
+            if update and not self._closing.is_set():
+                self.quoteReady.emit(code, update)
+
+        (self._selected if selected else self._images).submit(load)
 
     @Slot(str, result=bool)
     def thumbnail(self, code):
@@ -298,9 +404,9 @@ class Backend(QObject, ProjectTools):
         def load():
             try:
                 if self.photos:
-                    image, photos = self.photos.gallery(code, self.offline, details)
+                    image, photos = self.photos.gallery(code, self.offline, self._part)
                 else:
-                    part = details(code)
+                    part = self._part(code)
                     image, photos = part["image"], part["photos"]
             except Exception:
                 image, photos = "", []
@@ -312,6 +418,64 @@ class Backend(QObject, ProjectTools):
     @Slot(str)
     def _image_done(self, code):
         self._pending_images.discard(code)
+
+    @Property(bool, notify=rememberCategoryFiltersChanged)
+    def rememberCategoryFilters(self):
+        return self._history.value("categories/rememberFilters", True, type=bool)
+
+    @Slot(bool, result=bool)
+    def setRememberCategoryFilters(self, enabled):
+        self._history.setValue("categories/rememberFilters", enabled)
+        self._history.sync()
+        if self._history.status() != QSettings.NoError:
+            self.result.emit("Error", "Could not save the category filter preference.")
+            return False
+        self.rememberCategoryFiltersChanged.emit()
+        return True
+
+    def _facet_key(self, first, second):
+        key = sha256(json.dumps([first, second]).encode()).hexdigest()
+        return f"attributes/{self._history_key}/{key}"
+
+    @Slot(str, str, "QVariantMap")
+    def saveFacets(self, first, second, filters):
+        if not first or not self.rememberCategoryFilters:
+            return
+        key = self._facet_key(first, second)
+        if filters:
+            self._history.setValue(key, json.dumps(filters))
+        else:
+            self._history.remove(key)
+        self._history.sync()
+
+    @Slot(str, str, result="QVariantMap")
+    def savedFacets(self, first, second):
+        if not first or not self.rememberCategoryFilters:
+            return {}
+        try:
+            saved = json.loads(self._history.value(self._facet_key(first, second), "{}"))
+            return saved if isinstance(saved, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    @Slot(str, str, str, result=str)
+    def rangeError(self, low, high, unit):
+        try:
+            bounds(low, high, unit)
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+    @Slot("QVariantList", result="QVariantMap")
+    def attributeLabels(self, names):
+        return attribute_labels(names)
+
+    @Slot(str, result="QVariantList")
+    def facetValues(self, name):
+        if name not in self._counts:
+            return []
+        column, counts = self._counts[name]
+        return [dict(label=v, count=n) for v, n in column.options(counts)]
 
     @Slot("QVariantMap")
     def search(self, params):
@@ -327,9 +491,13 @@ class Backend(QObject, ProjectTools):
 
         def run():
             start = monotonic()
-            rows = self.library.search(params, self._cancel_search)
-            return dict(rows=rows, keyword=params["keyword"].strip(), elapsed=round((monotonic() - start) * 1000),
-                        limited=len(rows) == 1000 and not parse_lcsc_ids(params["keyword"]))
+            quotes = self._parts.snapshot()
+            if params.get("category") and self.library.ready:
+                data = self._facets.search(self.library, params, quotes, self._cancel_search, self.indexing.emit)
+            else:
+                rows = self.library.search(params, self._cancel_search, quotes=quotes)
+                data = dict(rows=rows, limited=len(rows) == 1000 and not parse_lcsc_ids(params["keyword"]))
+            return dict(data, keyword=params["keyword"].strip(), elapsed=round((monotonic() - start) * 1000))
         self._run("Search", run)
 
     def _run(self, name, work):
@@ -348,6 +516,10 @@ class Backend(QObject, ProjectTools):
 
     @Slot(str, object, str)
     def _finish(self, name, data, error):
+        if name == "Search":
+            self.indexing.emit(-1)
+            if data is not None and self._query is None:
+                self._counts = data.pop("_counts", {})
         self._busy = ""
         self.busyChanged.emit()
         if name != "Search" or self._query is None:
@@ -373,7 +545,12 @@ class Backend(QObject, ProjectTools):
             if self.config_error:
                 self.log(self.config_error)
             info = self.library.info()
-            info["imported"] = dict.fromkeys(self._collect_reimport_rows(quiet=True), True)
+            if self.schematicMode and not self.placementUnavailable:
+                from ..core.schematic_ipc import project_symbols
+
+                info["imported"] = {code: True for code, _, _ in project_symbols(self.project_path)}
+            else:
+                info["imported"] = dict.fromkeys(self._collect_reimport_rows(quiet=True), True)
             return info
         if name == "Download":
             return self.library.download(self.progress.emit)
@@ -383,7 +560,7 @@ class Backend(QObject, ProjectTools):
                 raise ValueError("No LCSC IDs found in this BOM")
             return ids
         if name == "Details":
-            return details(args["code"])
+            return self._part(args["code"])
         if name == "Save PDF":
             if QUrl(args["url"]).scheme() not in ("http", "https"):
                 raise ValueError("Invalid datasheet link")
@@ -395,6 +572,8 @@ class Backend(QObject, ProjectTools):
             return self._collect_reimport_rows(args["schematic"])
         if name == "Import":
             return self._import(args["ids"])
+        if name == "Place":
+            return self._place(args["code"], args["importMissing"])
         if name == "Scan":
             stats = self.scan_library()
             for warning in stats["errors"]:
@@ -448,13 +627,46 @@ class Backend(QObject, ProjectTools):
             return f"Renamed {count} library items"
         raise ValueError(f"Unknown action {name}")
 
-    def _import(self, codes):
+    def _place(self, code, import_missing):
+        from ..core.schematic_ipc import project_symbol
+
+        if self.placementUnavailable:
+            raise RuntimeError(self.placementUnavailable)
+        if parse_lcsc_ids(code) != [code]:
+            raise ValueError("Choose a single LCSC part.")
+        report = self.placementStage.emit
+        report(f"Checking project for {code}…")
+        document = self.schematic.check_project()
+        target = Path(self.libraryPath)
+        found = project_symbol(self.project_path, code, target)
+        importing = not found and import_missing and self.online
+        if importing:
+            report(f"Importing {code}…")
+            result = self._import_results([code])[0]
+            if not result["ok"]:
+                raise RuntimeError(result["error"])
+            report(f"Imported {code} · Reading symbol library…")
+            found = project_symbol(self.project_path, code, target)
+        if not found:
+            error = f"No project symbol found for {code}. Check the library table and import settings."
+            self.partState.emit(code, "failed", error)
+            raise RuntimeError(error)
+        ref, path = found
+        self.partState.emit(code, "imported", "")
+        return self.schematic.place(ref, path, document, code, refresh=importing, report=report)
+
+    def _import_results(self, codes):
+        if self.schematic is not None:
+            self.schematic.check_project()
         try:
-            results = import_parts(self, codes, self.progress.emit, on_state=self.partState.emit)
+            return import_parts(self, codes, self.progress.emit, on_state=self.partState.emit)
         except Exception as exc:
             for code in codes:
                 self.partState.emit(code, "failed", str(exc))
             raise
+
+    def _import(self, codes):
+        results = self._import_results(codes)
         success = sum(item["ok"] for item in results)
         if len(results) == 1 and success:
             artifacts = results[0]["artifacts"]

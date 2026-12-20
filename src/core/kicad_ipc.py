@@ -37,6 +37,8 @@ def _project_directory(raw_path: str | Path, board_name: str) -> Path:
 class KicadIpcProvider:
     """Small boundary around ``kipy`` used by the rest of the application."""
 
+    timeout_ms = 5000
+
     def __init__(self, client: Any, identifier: str = PLUGIN_IDENTIFIER):
         self.identifier = identifier
         self.client = client
@@ -56,7 +58,7 @@ class KicadIpcProvider:
         provider = cls(
             KiCad(
                 client_name=identifier,
-                timeout_ms=5000,
+                timeout_ms=cls.timeout_ms,
             ),
             identifier,
         )

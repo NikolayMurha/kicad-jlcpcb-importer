@@ -6,21 +6,29 @@ import QtQuick.Dialogs as Files
 UiDialog {
     id:panel
     required property var bridge
+    required property int categoryLabelSize
     readonly property bool showMatching: bridge?.matchingAvailable ?? false
     readonly property var cache: visible ? bridge.cacheInfo : ({})
     property var draft: ({})
+    property string originalGeneral
+    property int textSizeLevel: 0
+    readonly property var sizes: ["Small", "Default", "Large", "Extra large"]
     property var kinds: ["default","resistor","capacitor","inductor","ferrite_bead","diode","led","bjt","fet","ic"]
     property string mapKey: type.currentIndex===0?"kicad_symbol_map":"kicad_footprint_map"
     property string kind: kindBox.currentText
     signal pick(int mode)
-    anchors.centerIn:parent; modal:true; width:showMatching ? 740 : 640; height:Math.min(parent.height-40, showMatching ? 680 : 500)
+    anchors.centerIn:parent; modal:true; width:showMatching ? 740 : 680
+    height:Math.min(parent.height-40, showMatching ? 680 : 500)
     title:"Importer settings"
     function edit() {
+        textSizeLevel = bridge.textSizeLevel
+        rememberFilters.checked = bridge.rememberCategoryFilters
         cacheLimit.value = bridge.cacheInfo.limit || 500
         draft=JSON.parse(JSON.stringify(bridge.options.general))
         path.text=draft.lib_path; prefix.text=draft.lib_prefix
         scope.currentIndex=scope.model.indexOf(draft.library_scope)
         format.currentIndex=draft.lib_format==="kicad"?0:1
+        originalGeneral = JSON.stringify(generalOptions())
         tabs.currentIndex=0;open()
     }
     function entries() { return (draft[mapKey]||{})[kind] || [] }
@@ -39,10 +47,18 @@ UiDialog {
         list.splice(index+step,0,list.splice(index,1)[0])
         setEntries(list)
     }
-    function save() {
-        let data=Object.assign({},draft,{lib_path:path.text.trim(),lib_prefix:prefix.text.trim(),
+    function generalOptions() {
+        return Object.assign({},draft,{lib_path:path.text.trim(),lib_prefix:prefix.text.trim(),
             library_scope:scope.currentText,lib_format:format.currentIndex===0?"kicad":"easyeda_pro"})
-        if(bridge.save({general:data}) && bridge.setCacheLimit(cacheLimit.value)) close()
+    }
+    function save() {
+        const data = generalOptions()
+        if (JSON.stringify(data) !== originalGeneral && !bridge.save({general:data})) return
+        if (!bridge.setCacheLimit(cacheLimit.value)) return
+        if (textSizeLevel !== bridge.textSizeLevel && !bridge.saveTextSize(textSizeLevel)) return
+        if (rememberFilters.checked !== bridge.rememberCategoryFilters &&
+            !bridge.setRememberCategoryFilters(rememberFilters.checked)) return
+        close()
     }
     footer:UiDialogButtons {
         UiButton {text:"Cancel";onClicked:panel.close()}
@@ -52,23 +68,25 @@ UiDialog {
         spacing: 18
         TabBar {
             id: tabs
-            visible: panel.showMatching
             objectName: "settingsTabs"
             Layout.fillWidth: true
             spacing: 8
             padding: 0
             background: null
-            SectionTab { text: "Library" }
-            SectionTab { text: "Symbol & footprint maps" }
-            SectionTab { text: "Matching & index" }
+            SectionTab { text: "Project" }
+            SectionTab { text: "Plugin"; objectName: "pluginTab" }
+            Repeater {
+                model: panel.showMatching ? ["Symbol & footprint maps", "Matching & index"] : []
+                SectionTab { required property string modelData; text: modelData }
+            }
         }
         StackLayout {
-            currentIndex:panel.showMatching ? tabs.currentIndex : 0;Layout.fillHeight:true
+            currentIndex:tabs.currentIndex;Layout.fillHeight:true
             ColumnLayout {
-                spacing:10
+                spacing:7
                 Label {text:panel.bridge?.project || "";elide:Text.ElideMiddle;Layout.fillWidth:true}
                 GridLayout {
-                    columns:2;columnSpacing:20;rowSpacing:10
+                    columns:2;columnSpacing:20;rowSpacing:8
                     Label {text:"Storage"}
                     UiCombo {id:scope;model:["project","shared","system"];Layout.fillWidth:true
                         onActivated:path.text=currentIndex===1?"${KIPRJMOD}/../library":"${KIPRJMOD}/libraries"}
@@ -89,18 +107,77 @@ UiDialog {
                     model:[["group_by_category","Group by category"],["kicad_builtin_first","Prefer built-in libraries"],["hide_button_labels","Hide toolbar labels"],["debug_log","Debug logging"]].filter(option => panel.showMatching || option[0] !== "kicad_builtin_first")
                     UiCheck { required property var modelData;text:modelData[1];checked:!!panel.draft[modelData[0]];onClicked:panel.draft[modelData[0]]=checked }
                 }
+                Item {Layout.fillHeight:true}
+            }
+            ColumnLayout {
+                spacing: 12
+                Label { text: "These settings apply to all projects."; color: palette.placeholderText }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Label { text: "Text size"; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                    UiButton {
+                        objectName: "smallerText"
+                        Layout.preferredWidth: 48
+                        text: "A−"
+                        Accessible.name: "Smaller text"
+                        enabled: panel.textSizeLevel > -1
+                        onClicked: panel.textSizeLevel--
+                    }
+                    Label {
+                        text: panel.sizes[panel.textSizeLevel + 1]
+                        horizontalAlignment: Text.AlignHCenter
+                        Layout.preferredWidth: 110
+                    }
+                    UiButton {
+                        objectName: "largerText"
+                        Layout.preferredWidth: 48
+                        text: "A+"
+                        Accessible.name: "Larger text"
+                        enabled: panel.textSizeLevel < 2
+                        onClicked: panel.textSizeLevel++
+                    }
+                    UiButton {
+                        objectName: "resetText"
+                        Layout.preferredWidth: 80
+                        text: "Reset"
+                        enabled: panel.textSizeLevel !== 0
+                        onClicked: panel.textSizeLevel = 0
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 76
+                    radius: 7
+                    color: palette.base
+                    border.color: palette.mid
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: 14
+                        spacing: 4
+                        Label { text: "Category preview"; color: palette.placeholderText; font.pixelSize: panel.font.pixelSize - 1 }
+                        Label { text: "LED Indication - Discrete"; font.pixelSize: panel.categoryLabelSize }
+                    }
+                }
+                UiCheck {
+                    id: rememberFilters
+                    objectName: "rememberCategoryFilters"
+                    text: "Remember category filters"
+                }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: palette.mid }
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.preferredWidth: 1
                     spacing: 10
                     ColumnLayout {
                         Layout.fillWidth: true
+                        Layout.preferredWidth: 1
                         spacing: 2
-                        Label { text: "Image cache"; font.weight: Font.DemiBold }
+                        Label { text: "Image cache"; font.weight: Font.DemiBold; Layout.fillWidth: true }
                         Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
                             color: palette.placeholderText
-                            font.pixelSize: 11
+                            font.pixelSize: panel.font.pixelSize - 1
                             text: {
                                 const info = panel.cache
                                 if (!info.limit) return "Unavailable"

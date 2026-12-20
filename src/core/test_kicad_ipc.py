@@ -190,6 +190,18 @@ class KicadIpcTests(unittest.TestCase):
             duplicate.close()
             primary.close()
 
+    def test_relaunch_during_window_teardown(self):
+        key = f"test-{uuid.uuid4()}"
+        closing = SingleInstanceCoordinator(key)
+        reopened = SingleInstanceCoordinator(key)
+        try:
+            self.assertTrue(closing.acquire())
+            closing.stop_accepting()
+            self.assertTrue(reopened.acquire())
+        finally:
+            closing.close()
+            reopened.close()
+
     def test_kicad_tokens_share_one_instance_for_the_same_socket(self):
         first = SingleInstanceCoordinator.for_kicad_environment(
             "org.example.plugin",

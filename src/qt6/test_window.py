@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import time
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import ANY, Mock, call, patch
 from zipfile import ZipFile
 
 from ..core.standalone import load_settings
@@ -29,6 +29,177 @@ except ModuleNotFoundError as exc:
 
 @unittest.skipUnless(QGuiApplication and os.getenv("QT_QPA_PLATFORM") == "offscreen", "requires offscreen Qt")
 class WindowTest(unittest.TestCase):
+    def test_activation_and_close_lifecycle(self):
+        from .__main__ import WindowEvents
+
+        app = QGuiApplication.instance() or QGuiApplication([])
+        root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
+        backend = Backend(root, True)
+        self.addCleanup(backend.shutdown)
+        backend.library.path = root / "missing.db"
+        engine = QQmlApplicationEngine()
+        engine.setInitialProperties({"backend": backend})
+        engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+        window = engine.rootObjects()[0]
+        coordinator = Mock()
+        events = WindowEvents(window, backend, coordinator)
+        activate = coordinator.set_activation_callback.call_args.args[0]
+        for _ in range(100):
+            app.processEvents()
+            if not backend.busy:
+                break
+            time.sleep(.01)
+        self.assertFalse(backend.busy)
+        window.hide()
+        activate()
+        self.assertTrue(window.isVisible())
+        window.showMinimized()
+        activate()
+        self.assertEqual(window.windowState(), Qt.WindowNoState)
+        backend._busy = "Import"
+        backend.busyChanged.emit()
+        self.assertFalse(window.close())
+        coordinator.stop_accepting.assert_not_called()
+        backend._busy = ""
+        backend.busyChanged.emit()
+        self.assertTrue(window.close())
+        coordinator.stop_accepting.assert_called_once_with()
+        events.activate.emit()
+        self.assertFalse(window.isVisible())
+        del events, window, engine
+
+    def test_plugin_text_size_preview_cancel_and_restart(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
+        backend = Backend(root, True)
+        self.addCleanup(backend.shutdown)
+        backend.library.path = root / "missing.db"
+        engine = QQmlApplicationEngine()
+        engine.setInitialProperties({"backend": backend})
+        engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+        window = engine.rootObjects()[0]
+        panel = window.findChild(QObject, "categoryPanel")
+        settings = window.findChild(QObject, "settings")
+        QTest.qWait(100)
+
+        def click(name):
+            button = settings.findChild(QObject, name)
+            self.assertTrue(button.isVisible() and button.isEnabled(), name)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, button.mapToScene(QPoint(14, 14)).toPoint())
+            QTest.qWait(60)
+
+        settings.edit()
+        QTest.qWait(80)
+        click("pluginTab")
+        self.assertEqual(panel.property("textSize"), 16)
+        click("largerText")
+        click("largerText")
+        self.assertFalse(settings.findChild(QObject, "largerText").isEnabled())
+        self.assertEqual(panel.property("textSize"), 20)
+        self.assertEqual(window.property("bodySize"), 18)
+        self.assertEqual(backend.textSizeLevel, 0)
+        self.assertTrue(backend.rememberCategoryFilters)
+        click("rememberCategoryFilters")
+        settings.close()
+        QTest.qWait(100)
+        self.assertEqual(panel.property("textSize"), 16)
+        settings.edit()
+        QTest.qWait(80)
+        click("pluginTab")
+        self.assertTrue(settings.findChild(QObject, "rememberCategoryFilters").property("checked"))
+        click("rememberCategoryFilters")
+        click("smallerText")
+        self.assertFalse(settings.findChild(QObject, "smallerText").isEnabled())
+        click("resetText")
+        self.assertEqual(panel.property("textSize"), 16)
+        click("largerText")
+        settings.save()
+        QTest.qWait(100)
+        self.assertEqual(panel.property("textSize"), 18)
+        self.assertFalse(backend.config.exists())
+        other = Backend(root / "another-project", True)
+        self.addCleanup(other.shutdown)
+        self.assertEqual(other.textSizeLevel, 1)
+        self.assertFalse(other.rememberCategoryFilters)
+        window.close()
+        del window, engine
+
+    def test_category_filters_persist_by_default_per_project_and_category(self):
+        root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
+        category = ("Passives", "Resistors")
+        filters = {"Resistance": {"values": [], "min": "10k", "max": ""}}
+        backend = Backend(root, True)
+        self.addCleanup(backend.shutdown)
+        backend.saveFacets(*category, filters)
+        reopened = Backend(root, True)
+        self.addCleanup(reopened.shutdown)
+        self.assertEqual(reopened.savedFacets(*category), filters)
+        self.assertEqual(reopened.savedFacets("Passives", ""), {})
+        other = Backend(root / "other", True)
+        self.addCleanup(other.shutdown)
+        self.assertEqual(other.savedFacets(*category), {})
+        self.assertTrue(reopened.setRememberCategoryFilters(False))
+        self.assertEqual(reopened.savedFacets(*category), {})
+        reopened.saveFacets(*category, {})
+        self.assertTrue(reopened.setRememberCategoryFilters(True))
+        self.assertEqual(reopened.savedFacets(*category), filters)
+        reopened.saveFacets(*category, {})
+        self.assertEqual(reopened.savedFacets(*category), {})
+
+    def test_favorites_shared_across_projects_and_independent_of_history(self):
+        with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
+            root = Path(temp).resolve()
+            category = "LED Indication - Discrete"
+            first = Backend(root, True)
+            first.setCategoryFavorite("Optoelectronics", category, True)
+            first.setCategoryFavorite("Optoelectronics", category, True)
+            first.setCategoryFavorite("Other", category, True)
+            first.setCategoryFavorite("Other", category, False)
+            first.clearHistory()
+            first.shutdown()
+            second = Backend(root / "another-project", True)
+            self.assertEqual(second.favoriteCategories, [{"first": "Optoelectronics", "second": category}])
+            second.setCategoryFavorite("Optoelectronics", category, False)
+            self.assertEqual(second.favoriteCategories, [])
+            second.shutdown()
+
+    def test_import_then_place_and_reuse_symbol(self):
+        with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
+            project = Path(temp).resolve()
+            provider = Mock()
+            backend = Backend(project, schematic=provider)
+            self.addCleanup(backend.shutdown)
+            target = Path(backend.libraryPath)
+            resolved = ("Project:DemoRes", target)
+            args = dict(code="C1002", importMissing=True)
+            stages = []
+            backend.placementStage.connect(stages.append)
+            with patch("src.core.schematic_ipc.project_symbol", side_effect=[None, resolved, resolved]), \
+                    patch.object(backend, "_import_results", return_value=[{"ok": True}]) as import_parts:
+                backend._perform("Place", args)
+                backend.offline = True
+                backend._perform("Place", dict(args, importMissing=False))
+                import_parts.assert_called_once_with(["C1002"])
+                self.assertEqual(provider.place.call_args_list, [
+                    call(*resolved, provider.check_project.return_value, "C1002", refresh=True, report=ANY),
+                    call(*resolved, provider.check_project.return_value, "C1002", refresh=False, report=ANY),
+                ])
+                self.assertEqual(stages.count("Importing C1002…"), 1)
+                self.assertIn("Imported C1002 · Reading symbol library…", stages)
+
+    def test_failed_import_never_places(self):
+        with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
+            provider = Mock()
+            backend = Backend(Path(temp).resolve(), schematic=provider)
+            self.addCleanup(backend.shutdown)
+            with patch.object(backend, "_import_results", return_value=[{"ok": False, "error": "failed"}]):
+                with self.assertRaisesRegex(RuntimeError, "failed"):
+                    backend._perform("Place", dict(code="C1002", importMissing=True))
+            provider.place.assert_not_called()
+
     def test_history_restart(self):
         with TemporaryDirectory(dir=".") as temp, patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=temp):
             project = Path(temp).resolve()
@@ -100,6 +271,8 @@ class WindowTest(unittest.TestCase):
             settings = window.findChild(QObject, "settings")
             settings.edit()
             QTest.qWait(100)
+            settings.findChild(QObject, "settingsTabs").setProperty("currentIndex", 1)
+            QTest.qWait(50)
             clear = settings.findChild(QObject, "clearPhotoCache")
             self.assertTrue(clear.isEnabled())
             QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, clear.mapToScene(QPoint(12, 12)).toPoint())
@@ -109,6 +282,276 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(backend.cacheInfo["limit"], 125)
             window.close()
             del window, engine
+
+    def test_visible_and_selected_quotes(self):
+        from .test_quotes import fixture
+
+        app = QGuiApplication.instance() or QGuiApplication([])
+        root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
+        backend = Backend(root)
+        self.addCleanup(backend.shutdown)
+        backend.library.path = root / "parts.db"
+        _make_database(backend.library.path, "C1002")
+        with closing(sqlite3.connect(backend.library.path)) as db, db:
+            db.execute("INSERT INTO parts ([LCSC Part]) VALUES ('C1003')")
+            db.execute("""UPDATE parts SET [Library Type]='Basic', Stock='22', Price='1-:0.1',
+                          Attributes='{"Last known":"2026-09-10"}'""")
+        # A disk photo hit must not suppress price refresh.
+        self.enterContext(patch.object(backend.photos, "gallery", return_value=("", [])))
+        lookup = self.enterContext(patch("src.qt6.backend.details", side_effect=fixture))
+        errors = []
+        backend.result.connect(lambda name, data: errors.append(data) if name == "Error" else None)
+        engine = QQmlApplicationEngine()
+        engine.setInitialProperties({"backend": backend})
+        engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+        window = engine.rootObjects()[0]
+        window.findChild(QObject, "keyword").setProperty("text", "C1002,C1003")
+        window.search()
+        for _ in range(150):
+            QTest.qWait(20)
+            if len(window.property("quotes").toVariant()) == 2:
+                break
+        self.assertEqual(lookup.call_args_list, [call("C1002"), call("C1003")])
+        self.assertEqual(window.property("quotes").toVariant()["C1003"]["price"], "$0.064")
+        fields = window.property("currentDetails").toVariant()
+        self.assertNotIn("Last known", fields)
+        self.assertEqual(fields["Stock"], "372")
+        self.assertEqual(window.findChild(QObject, "inspectorPrice").property("text"), "$0.064")
+        window.select(1, 0)
+        backend._selected.submit(lambda: None).result(timeout=2)
+        app.processEvents()
+        self.assertEqual(lookup.call_count, 2)
+        with patch("src.qt6.quotes.time", return_value=time.time()+90000):
+            lookup.side_effect = TimeoutError
+            window.select(1, 0)
+            backend._selected.submit(lambda: None).result(timeout=2)
+            app.processEvents()
+            self.assertEqual(lookup.call_count, 3)
+            self.assertEqual(window.property("currentDetails").toVariant()["Stock"], "372")
+        self.assertFalse(errors)
+        window.close()
+        app.processEvents()
+
+    def test_category_tree_filters(self):
+        from .test_parametric import sample
+
+        app = QGuiApplication.instance() or QGuiApplication([])
+        root = Path(self.enterContext(TemporaryDirectory(dir="."))).resolve()
+        self.enterContext(patch.dict(os.environ, JLCPCB_PLUGIN_SETTINGS_PATH=str(root)))
+        backend = Backend(root, True)
+        self.addCleanup(backend.shutdown)
+        backend.library.path = root / "test.db"
+        sample(backend.library.path)
+        with closing(sqlite3.connect(backend.library.path)) as db, db:
+            db.execute("""UPDATE parts SET Attributes=json_set(Attributes, '$.packaging_num', 500)
+                          WHERE [LCSC Part]='C1000'""")
+        engine = QQmlApplicationEngine()
+        warnings = []
+        engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
+        engine.setInitialProperties({"backend": backend})
+        engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name("Main.qml").resolve())))
+        window = engine.rootObjects()[0]
+        results = window.findChild(QObject, "results")
+
+        def settle():
+            for _ in range(200):
+                app.processEvents()
+                time.sleep(.01)
+                if not backend.busy:
+                    break
+            QTest.qWait(100)
+            self.assertFalse(backend.busy)
+
+        def find(item, name):
+            if item.objectName() == name and item.isVisible():
+                return item
+            for child in item.childItems():
+                found = find(child, name)
+                if found:
+                    return found
+            return None
+
+        def click(name):
+            control = find(window.contentItem(), name)
+            self.assertIsNotNone(control, name)
+            point = control.mapToScene(QPoint(12, int(control.height()/2))).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+            settle()
+
+        settle()
+        search = window.findChild(QObject, "categorySearch")
+        tree = window.findChild(QObject, "categoryList")
+        panel = window.findChild(QObject, "categoryPanel")
+        panel.setProperty("categoryCounts", {"Passives": {"": 1249, "Resistors": 1234}})
+        self.assertTrue(backend.setRememberCategoryFilters(False))
+        search.setProperty("text", "Resist")
+        settle()
+        self.assertEqual(tree.property("count"), 3)
+        click("star-facet-Resistors")
+        self.assertEqual(search.property("text"), "Resist")
+        self.assertEqual(tree.property("count"), 3)
+        self.assertTrue(panel.property("browsing"))
+        self.assertEqual(backend.favoriteCategories, [{"first": "Passives", "second": "Resistors"}])
+        self.assertTrue(find(tree, "star-facet-Resistors").property("saved"))
+        for name, label in (("Passives", "Passives (1,249)"), ("Resistors", "Resistors (1,234)"),
+                            ("Resistors - arrays", "Resistors - arrays")):
+            row = find(tree, "facet-" + name)
+            self.assertIn(label, [item.property("text") for item in row.property("contentItem").childItems()])
+        click("facet-Passives")
+        self.assertEqual(search.property("text"), "Resist")
+        self.assertEqual(tree.property("count"), 1)
+        click("facet-Passives")
+        self.assertEqual(search.property("text"), "Resist")
+        self.assertEqual(tree.property("count"), 3)
+        click("facet-Resistors")
+        self.assertEqual(search.property("text"), "")
+        self.assertTrue(find(panel, "favoriteCurrent").property("saved"))
+        click("favoriteCurrent")
+        self.assertFalse(backend.favoriteCategories)
+        self.assertEqual(results.property("count"), 4)
+        self.check_category_width(window, backend)
+        for term in ("packaging_num", "pieces per package"):
+            search.setProperty("text", term)
+            settle()
+            self.assertEqual(tree.property("count"), 1)
+            row = find(tree, "facet-packaging_num")
+            self.assertIn("Pieces per Package", [i.property("text") for i in row.property("contentItem").childItems()])
+        click("facet-packaging_num")
+        click("value-500")
+        click("applyFacet")
+        self.assertEqual(results.property("count"), 1)
+        self.assertIn("Pieces per Package · 500", find(window.contentItem(), "remove-packaging_num").property("text"))
+        self.assertFalse(any(key.startswith("attributes/") for key in backend._history.allKeys()))
+        click("remove-packaging_num")
+        self.assertEqual(results.property("count"), 4)
+        search.setProperty("text", "Power")
+        click("browseCategories")
+        self.assertEqual(search.property("text"), "Resist")
+        click("facet-Passives")
+        search.setProperty("text", "arrays")
+        settle()
+        self.assertEqual(tree.property("count"), 2)
+        search.setProperty("text", "s")
+        settle()
+        self.assertEqual(tree.property("count"), 6)
+        click("facet-Active")
+        self.assertEqual(tree.property("count"), 5)
+        click("facet-Passives")
+        self.assertEqual(tree.property("count"), 2)
+        search.setProperty("text", "")
+        settle()
+        click("facet-Passives")
+        self.assertEqual(tree.property("count"), 2)
+        click("facet-Passives")
+        click("facet-Resistors")
+        self.assertEqual(results.property("count"), 4)
+        click("facet-Package")
+        click("value-0402")
+        click("value-0603")
+        click("applyFacet")
+        self.assertEqual(results.property("count"), 3)
+        click("facet-Resistance")
+        window.findChild(QObject, "rangeMin").setProperty("text", "10V")
+        self.assertFalse(window.findChild(QObject, "applyFacet").isEnabled())
+        window.findChild(QObject, "rangeMin").setProperty("text", "10k")
+        click("applyFacet")
+        self.assertEqual(results.property("count"), 2)
+        click("remove-Package")
+        click("favoriteCurrent")
+        click("clearCategory")
+        self.assertEqual(results.property("count"), 0)
+        self.assertEqual(tree.indexAt(1, tree.property("contentY") + 1), 0)
+        self.assertEqual(find(tree, "favoritesHeader").property("y"), tree.property("originY"))
+        self.assertIsNotNone(find(find(tree, "shortcut-Resistors"), "favoritesDivider"))
+        click("favoritesHeader")
+        self.assertIsNone(find(tree, "shortcut-Resistors"))
+        self.assertIsNotNone(find(find(tree, "favoritesHeader"), "favoritesDivider"))
+        click("favoritesHeader")
+        click("shortcut-Resistors")
+        self.assertIsNone(find(window.contentItem(), "remove-Resistance"))
+        self.assertEqual(results.property("count"), 4)
+        click("facet-Package")
+        click("value-0402")
+        click("applyFacet")
+        self.assertLess(results.property("count"), 4)
+        click("browseCategories")
+        click("shortcut-Resistors")
+        self.assertIsNone(find(window.contentItem(), "remove-Package"))
+        self.assertEqual(results.property("count"), 4)
+
+        self.assertTrue(backend.setRememberCategoryFilters(True))
+        click("facet-Package")
+        click("value-0402")
+        click("applyFacet")
+        filtered_count = results.property("count")
+        self.assertLess(filtered_count, 4)
+        click("clearCategory")
+        click("shortcut-Resistors")
+        self.assertEqual(results.property("count"), filtered_count)
+        click("remove-Package")
+        self.assertEqual(backend.savedFacets("Passives", "Resistors"), {})
+        self.assertTrue(backend.setRememberCategoryFilters(False))
+        click("clearCategory")
+        click("star-shortcut-Resistors")
+        self.assertIsNone(find(tree, "favoritesHeader"))
+        self.assertIsNone(find(tree, "favoritesDivider"))
+        click("star-facet-Passives")
+        click("shortcut-Passives")
+        self.assertEqual(panel.property("category"), "Passives")
+        self.assertEqual(panel.property("subcategory"), "")
+        self.assertEqual(results.property("count"), 5)
+        click("favoriteCurrent")
+        click("clearCategory")
+        groups = {f"Group {i:02}": ["A", "B"] for i in range(80)}
+        groups["Group 39 with a long name wrapping onto several lines"] = groups.pop("Group 39")
+        panel.setProperty("categories", groups)
+
+        def toggle_in_place(name):
+            item = find(tree, name)
+            self.assertIsNotNone(item, name)
+            offset = item.mapToItem(tree, QPoint(0, 0)).y()
+            self.assertTrue(0 < offset < tree.height() - item.height())
+            click(name)
+            item = find(tree, name)
+            self.assertIsNotNone(item, name)
+            self.assertAlmostEqual(item.mapToItem(tree, QPoint(0, 0)).y(), offset, delta=1)
+
+        settle()
+        tree.setProperty("contentY", 1240)
+        settle()
+        toggle_in_place("star-facet-Group 40")
+        toggle_in_place("star-facet-Group 40")
+        toggle_in_place("facet-Group 40")
+        toggle_in_place("facet-Group 41")  # Also closes Group 40 above the click.
+        toggle_in_place("facet-Group 41")
+        search.setProperty("text", "Group")
+        settle()
+        tree.setProperty("contentY", 1240)
+        settle()
+        toggle_in_place("facet-Group 10")
+        toggle_in_place("facet-Group 10")
+        search.setProperty("text", "")
+        names = [f"{letter} group {i}" for letter in "ABCDEFGHIJKLM" for i in range(5)]
+        panel.setProperty("categories", {name: ["Child"] for name in names})
+        settle()
+        letter = window.findChild(QObject, "categoryScrollLetter")
+        tree.flick(0, -300)
+        QTest.qWait(180)
+        self.assertFalse(letter.isVisible())
+        tree.flick(0, -2200)
+        QTest.qWait(280)
+        tree.cancelFlick()
+        QTest.qWait(50)
+        self.assertTrue(letter.isVisible())
+        top = tree.indexAt(1, tree.property("contentY") + tree.property("spacing"))
+        self.assertGreater(top, 0)
+        self.assertEqual(letter.property("text"), names[top][0])
+        QTest.qWait(750)
+        self.assertFalse(letter.isVisible())
+        self.assertFalse(warnings, warnings)
+        window.close()
+        del window, engine
 
     def test_window(self):
         self.exercise_window(offline=True)
@@ -210,6 +653,46 @@ class WindowTest(unittest.TestCase):
             menu.close()
             QTest.qWait(100)
 
+    def check_category_width(self, window, backend):
+        panel = window.findChild(QObject, "categoryPanel")
+        divider = window.findChild(QObject, "categoryDivider")
+        toggle = window.findChild(QObject, "toggleCategories")
+        results = window.findChild(QObject, "results")
+
+        def point():
+            return divider.mapToScene(QPoint(5, int(divider.height() / 2))).toPoint()
+
+        def drag(dx):
+            start = point()
+            end = start + QPoint(dx, 0)
+            QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+            QTest.mouseMove(window, start + QPoint(dx // 2, 0), 20)
+            QTest.qWait(30)
+            QTest.mouseMove(window, end, 20)
+            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+            QTest.qWait(50)
+
+        initial, table = panel.width(), results.width()
+        drag(96)
+        self.assertEqual(panel.width(), initial + 96)
+        self.assertEqual(results.width(), table - 96)
+        self.assertEqual(backend.categoryWidth(), initial + 96)
+        toggle.clicked.emit()
+        QTest.qWait(50)
+        self.assertFalse(divider.isVisible())
+        toggle.clicked.emit()
+        QTest.qWait(50)
+        self.assertEqual(panel.width(), initial + 96)
+        drag(600)
+        self.assertEqual(panel.width(), panel.property("maximumPanelWidth"))
+        self.assertGreaterEqual(results.width(), 440)
+        drag(-int(panel.width()) + 50)
+        self.assertEqual(panel.width(), 216)
+        QTest.mouseDClick(window, Qt.LeftButton, Qt.NoModifier, point())
+        QTest.qWait(50)
+        self.assertEqual(panel.width(), initial)
+        self.assertEqual(backend.categoryWidth(), 0)
+
     def check_log_layout(self, window, backend):
         results = window.findChild(QObject, "results")
         progress = window.findChild(QObject, "jobProgress")
@@ -288,6 +771,9 @@ class WindowTest(unittest.TestCase):
             db.execute("UPDATE parts SET [Library Type]='Basic', Price='1-:0.012'")
             db.execute("""UPDATE parts SET [MFR.Part]='0402WGF5103TCE',
                           [Stock]='1885' WHERE [LCSC Part]='C1002'""")
+            if offline:
+                db.execute("UPDATE parts SET Attributes=? WHERE [LCSC Part]='C1002'",
+                           ('{"Last known":"2026-09-10"}',))
             db.commit()
         engine = QQmlApplicationEngine()
         warnings = []
@@ -369,11 +855,29 @@ class WindowTest(unittest.TestCase):
             if mode != "system":
                 self.assertEqual(window.property("dark"), mode == "dark")
         window.findChild(QObject, "keyword").setProperty("text", "C1002,C1003" if offline else "C1002")
+        if offline:
+            lcsc_header = window.findChild(QObject, "lcscHeader")
+            headers = lcsc_header.parentItem().parentItem().childItems()
+            stock_header = next(item for item in headers if item.objectName() == "sort-Stock")
+            for descending in (True, False):
+                stock_header.clicked.emit()
+                settle()
+                self.assertEqual(window.property("sortKey"), "Stock")
+                self.assertEqual(window.property("descending"), descending)
+            lcsc_header.clicked.emit()
+            settle()
         window.search()
         settle()
         self.assertEqual(window.findChild(QObject, "results").property("count"), 2 if offline else 1)
         row = window.findChild(QObject, "results").property("currentItem")
         self.assertEqual(row.property("modelData")["cells"][8], "$0.012")
+        def children(item):
+            for child in item.childItems():
+                yield child
+                yield from children(child)
+
+        status = next(item for item in children(row) if item.objectName() == "stockStatus-C1002")
+        self.assertEqual(status.property("text"), "Last known\n2026-09-10" if offline else "In stock")
         quick = row.findChild(QObject, "rowImport-C1002")
         self.assertEqual(quick.isEnabled(), not offline)
         if offline:
@@ -421,6 +925,8 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(window.findChild(QObject, "statusBar").height(), 26)
         position = row.mapToScene(QPoint())
         window.select(0, 0)
+        self.assertEqual(window.property("selection").toVariant(), [])
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, row.mapToScene(QPoint(20, 20)).toPoint())
         self.assertEqual(row.mapToScene(QPoint()), position)
         self.assertEqual(button.isVisible(), not offline)
         if not offline:
@@ -431,6 +937,15 @@ class WindowTest(unittest.TestCase):
             window.select(1, Qt.ControlModifier.value)
             self.assertEqual(window.findChild(QObject, "photoCaption").property("text"), "2 selected")
             self.assertEqual(row.mapToScene(QPoint()), position)
+            results = window.findChild(QObject, "results")
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, row.mapToScene(QPoint(80, 41)).toPoint())
+            self.assertEqual(results.property("currentIndex"), 0)
+            self.assertEqual(window.property("selection").toVariant(), ["C1002", "C1003"])
+            QTest.keyClick(window, Qt.Key_Down)
+            self.assertEqual(results.property("currentIndex"), 1)
+            self.assertEqual(window.property("selection").toVariant(), ["C1002", "C1003"])
+            QTest.keyClick(window, Qt.Key_Space)
+            self.assertEqual(window.property("selection").toVariant(), ["C1002"])
             window.select(0, 0)
             self.check_preview(window)
             self.check_log_layout(window, backend)
@@ -523,7 +1038,7 @@ class WindowTest(unittest.TestCase):
         settings = window.findChild(QObject, "settings")
         settings.edit()
         QTest.qWait(80)
-        self.assertFalse(settings.findChild(QObject, "settingsTabs").isVisible())
+        self.assertEqual(settings.findChild(QObject, "settingsTabs").property("count"), 2)
         self.assertFalse(backend.matchingAvailable)
         self.assertLessEqual(settings.property("height"), 500)
         settings.save()

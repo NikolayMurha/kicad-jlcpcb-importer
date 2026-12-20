@@ -101,6 +101,19 @@ class PartSearchTests(unittest.TestCase):
         )
         self.connection.execute(query, values).fetchall()
 
+    def test_stock_sort_keeps_unavailable_counts_last_before_limit(self):
+        self.connection.executemany(
+            'INSERT INTO parts ("Description", "Stock") VALUES (\'precision\', ?)',
+            [("Archived",)] * 1000 + [(None,), ("",), (0,), ("9",), ("10000",)],
+        )
+        for direction, expected in [("DESC", ["10000", "42", "9", "0"]),
+                                    ("ASC", ["0", "9", "42", "10000"])]:
+            query, args = build_parts_search_query({"keyword": "precision"}, "Stock", direction)
+            rows = self.connection.execute(query, args).fetchall()
+            self.assertEqual(len(rows), 1000)
+            self.assertEqual([str(row[5]) for row in rows[:4]], expected)
+            self.assertIn("Archived", [row[5] for row in rows[4:]])
+
     def test_invalid_sort_column_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             build_parts_search_query({"keyword": "amp"}, 'x"; DROP TABLE parts', "ASC")

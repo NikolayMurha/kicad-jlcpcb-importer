@@ -116,7 +116,7 @@ class SingleInstanceCoordinator:
                 try:
                     connection.settimeout(0.3)
                     request = connection.recv(256).strip()
-                    if not hmac.compare_digest(request, self._request):
+                    if self._stop.is_set() or not hmac.compare_digest(request, self._request):
                         continue
                     connection.sendall(b"OK\n")
                     self._notify_activation()
@@ -131,9 +131,8 @@ class SingleInstanceCoordinator:
                 return
         callback()
 
-    def close(self) -> None:
-        """Release the activation port and stop the listener."""
-
+    def stop_accepting(self) -> None:
+        """Release the activation port before the UI starts tearing down."""
         self._stop.set()
         server, self._server = self._server, None
         if server is not None:
@@ -141,6 +140,10 @@ class SingleInstanceCoordinator:
                 server.close()
             except OSError:
                 pass
+
+    def close(self) -> None:
+        """Wait for the listener outside the window close handler."""
+        self.stop_accepting()
         thread, self._thread = self._thread, None
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=0.5)

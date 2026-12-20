@@ -1,0 +1,32 @@
+{
+    "$schema": "https://go.kicad.org/api/schemas/v1",
+    "identifier": "com.github.nikolaymurha.kicad-jlcpcb-importer-qt",
+    "name": "JLCPCB Importer QT",
+    "description": "Search and import LCSC components using the Qt 6 interface",
+    "runtime": {
+        "type": "python",
+        "min_version": "3.9"
+    },
+    "actions": [
+        {
+            "identifier": "open-importer-qt",
+            "name": "JLCPCB Importer QT",
+            "description": "Open the Qt 6 component browser for this board",
+            "show-button": true,
+            "scopes": ["pcb"],
+            "entrypoint": "ipc_qt.py",
+            "icons-light": ["chip_24.png", "chip_48.png"],
+            "icons-dark": ["chip_24.png", "chip_48.png"]
+        },
+        {
+            "identifier": "open-importer-qt-schematic",
+            "name": "JLCPCB Importer QT",
+            "description": "Search and import components into the project libraries",
+            "show-button": true,
+            "scopes": ["schematic"],
+            "entrypoint": "ipc_schematic.py",
+            "icons-light": ["chip_24.png", "chip_48.png"],
+            "icons-dark": ["chip_24.png", "chip_48.png"]
+        }
+    ]
+}

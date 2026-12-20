@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 from pathlib import Path
 import sys
 
@@ -44,17 +45,31 @@ class WindowEvents(QObject):
     activate = Signal()
     hostExited = Signal()
 
-    def __init__(self, window, backend):
+    def __init__(self, window, backend, coordinator):
         super().__init__()
         self.window = window
         self.backend = backend
+        self.coordinator = coordinator
+        self.closing = False
+        self.window.closeAccepted.connect(self.begin_close)
         self.activate.connect(self.raise_window)
         self.hostExited.connect(self.close_when_idle)
+        coordinator.set_activation_callback(self.activate.emit)
+
+    @Slot()
+    def begin_close(self):
+        # A second click must start a fresh process even while Qt is still exiting.
+        self.closing = True
+        self.coordinator.stop_accepting()
 
     @Slot()
     def raise_window(self):
+        if self.closing:
+            return
         if self.window.windowState() == Qt.WindowState.WindowMinimized:
             self.window.showNormal()
+        elif not self.window.isVisible():
+            self.window.show()
         self.window.raise_()
         self.window.requestActivate()
 
@@ -66,12 +81,25 @@ class WindowEvents(QObject):
             self.window.close()
 
 
-def run_window(project, *, offline=False, name="JLCPCB Importer", coordinator=None):
+def run_window(project, *, offline=False, name="JLCPCB Importer", coordinator=None, schematic=None):
     QQuickStyle.setStyle("Fusion")
-    app = QGuiApplication([sys.argv[0]])
+    if project is None:
+        from PySide6.QtWidgets import QApplication, QFileDialog
+
+        app = QApplication([sys.argv[0]])
+        filename, _ = QFileDialog.getOpenFileName(
+            None, "Choose the KiCad project for library imports", "",
+            "KiCad project or root schematic (*.kicad_pro *.kicad_sch)"
+        )
+        if not filename:
+            return 0
+        project = Path(filename).resolve().parent
+        os.environ["KIPRJMOD"] = str(project)
+    else:
+        app = QGuiApplication([sys.argv[0]])
     app.setApplicationName(name)
     app.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[2] / "qt-plugin" / "chip_48.png")))
-    backend = Backend(project, offline)
+    backend = Backend(project, offline, schematic=schematic)
     handler = ConsoleHandler(backend)
     logger = logging.getLogger()
     logger.addHandler(handler)
@@ -95,8 +123,8 @@ def run_window(project, *, offline=False, name="JLCPCB Importer", coordinator=No
 
             window = engine.rootObjects()[0]
             window.setTitle(f"{name}  ·  {project}")
-            events = WindowEvents(window, backend)
-            coordinator.set_activation_callback(events.activate.emit)
+            events = WindowEvents(window, backend, coordinator)
+            window.closeAccepted.connect(lambda: app.exit(0))
             lifecycle = KicadLifecycleMonitor(events.hostExited.emit)
             lifecycle.start()
             QTimer.singleShot(0, events.raise_window)

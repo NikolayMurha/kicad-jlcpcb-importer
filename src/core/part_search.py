@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Mapping
 
@@ -43,6 +44,9 @@ def build_parts_search_query(
     order_dir: str,
     *,
     include_datasheet: bool = False,
+    use_quotes: bool = False,
+    ids_only: bool = False,
+    row_ids=None,
 ) -> tuple[str, list[object]]:
     """Build a bound-parameter query for the user-facing part search."""
 
@@ -54,7 +58,7 @@ def build_parts_search_query(
 
     keyword = str(parameters.get("keyword") or "").strip()
     part_number = str(parameters.get("part_no") or "")
-    if not keyword and not part_number:
+    if not keyword and not part_number and not ids_only and row_ids is None:
         return "", []
 
     match_terms: list[str] = []
@@ -85,13 +89,23 @@ def build_parts_search_query(
         ("category", "First Category"),
         ("subcategory", "Second Category"),
         ("part_no", "MFR.Part"),
-        ("solder_joints", "Solder Joint"),
     )
     for key, column in fts_filters:
         value = str(parameters.get(key) or "")
         if not value or (key == "category" and value == "All"):
             continue
-        match_terms.append(f'{_fts_string(column)}:{_fts_string(value)}')
+        if len(value) < 3:
+            where.append(f'"{column}" = ? COLLATE NOCASE')
+            values.append(value)
+        else:
+            match_terms.append(f'{_fts_string(column)}:{_fts_string(value)}')
+
+    if parameters.get("solder_joints"):
+        where.append('CAST("Solder Joint" AS TEXT)=?')
+        values.append(str(parameters["solder_joints"]))
+    if row_ids is not None:
+        where.append("parts.rowid IN (SELECT value FROM json_each(?))")
+        values.append(json.dumps(row_ids))
 
     if match_terms:
         where.insert(0, "parts MATCH ?")
@@ -107,18 +121,45 @@ def build_parts_search_query(
         where.append(f'"Library Type" IN ({placeholders})')
         values.extend(library_types)
 
+    source = "parts"
+    fields = {}
+    if use_quotes:
+        source += ' LEFT JOIN temp.quotes q ON q.code = parts."LCSC Part"'
+        fields = {
+            "Stock": 'COALESCE(q.quantity, parts."Stock")',
+            "Price": 'COALESCE(q.tiers, parts."Price")',
+            "Attributes": """CASE WHEN q.code IS NOT NULL AND json_valid("Attributes")
+                            THEN json_remove("Attributes", '$."Last known"') ELSE "Attributes" END""",
+        }
+    stock = fields.get("Stock", '"Stock"')
     if parameters.get("stock"):
-        where.append('CAST("Stock" AS INTEGER) > 0')
+        where.append(f"CAST({stock} AS INTEGER) > 0")
 
     if not where:
         return "", []
 
+    if ids_only:
+        return "SELECT parts.rowid FROM parts WHERE " + " AND ".join(where), values
+
     selected = SEARCH_COLUMNS + (("Datasheet",) if include_datasheet else ())
-    columns = ",".join(f'"{column}"' for column in selected)
+    columns = ",".join(fields.get(column, f'"{column}"') for column in selected)
+    if order_by == "Stock":
+        # Archived and unknown quantities belong after real counts, including zero.
+        ordering = (
+            f"CASE WHEN {stock} GLOB '[0-9]*' AND {stock} NOT GLOB '*[^0-9]*' "
+            f"THEN CAST({stock} AS INTEGER) END {direction} NULLS LAST"
+        )
+    elif order_by == "Price":
+        # Compare the first unit price, not the quantity range preceding it.
+        price = fields.get("Price", '"Price"')
+        ordering = (f"NULLIF(CAST(substr({price}, instr({price}, ':') + 1) AS REAL), 0) "
+                    f"{direction} NULLS LAST")
+    else:
+        ordering = f'"{order_by}" COLLATE naturalsort {direction}'
     query = (
-        f"SELECT {columns} FROM parts WHERE "
+        f"SELECT {columns} FROM {source} WHERE "
         + " AND ".join(where)
-        + f' ORDER BY "{order_by}" COLLATE naturalsort {direction}'
+        + f" ORDER BY {ordering}"
     )
     if not codes:
         query += " LIMIT 1000"

@@ -1,7 +1,9 @@
 # KiCad creates an independent environment for the QT plugin.
-kicad-python>=0.6,<1
+# This official build provides both the KiCad 10 PCB API and the 10.99 schematic API.
+kicad-python-nightly==0.10.0.dev2026121722504800000383
 PySide6-Essentials>=6.8,<7
 requests
 pycryptodome
 openpyxl
 cadquery-ocp>=7.7,<8
+numpy>=1.23

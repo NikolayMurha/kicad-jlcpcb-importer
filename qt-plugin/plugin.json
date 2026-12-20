@@ -17,6 +17,16 @@
             "entrypoint": "ipc_qt.py",
             "icons-light": ["chip_24.png", "chip_48.png"],
             "icons-dark": ["chip_24.png", "chip_48.png"]
+        },
+        {
+            "identifier": "open-importer-qt-schematic",
+            "name": "JLCPCB Importer QT",
+            "description": "Import components and place symbols in supported schematic editors",
+            "show-button": true,
+            "scopes": ["schematic"],
+            "entrypoint": "ipc_schematic.py",
+            "icons-light": ["chip_24.png", "chip_48.png"],
+            "icons-dark": ["chip_24.png", "chip_48.png"]
         }
     ]
 }

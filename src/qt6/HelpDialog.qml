@@ -15,7 +15,7 @@ UiDialog {
     onAboutToShow: tabs.currentIndex = 0
 
     component Heading: Label {
-        font.pixelSize: 14
+        font.pixelSize: help.font.pixelSize + 1
         font.weight: Font.DemiBold
     }
     component Paragraph: Label {
@@ -97,7 +97,7 @@ UiDialog {
                 Heading { text: "Search" }
                 Paragraph { text: "Enter a description, manufacturer part number or LCSC IDs such as C1002, C1003. Use Ω and µ for component values. Filters apply to all results." }
                 Heading { text: "Select and inspect" }
-                Paragraph { text: "Click a row to select it. Hold Shift for a range or Ctrl / Cmd to toggle a row. Double-click for details. Right-click a value to copy it." }
+                Paragraph { text: "Click a row to inspect it without changing the import list. Use checkboxes or Ctrl / Cmd to toggle rows and Shift for a range. Double-click for details." }
                 Heading { text: "Import" }
                 Paragraph { text: "Click Import in a row for one part or Import (N) in the table header for a batch. Choose the destination library in Settings. Open Tools for BOM import, re-import, library management and cleanup." }
                 Item { Layout.fillHeight: true }
@@ -107,6 +107,17 @@ UiDialog {
                 spacing: 20
                 ScrollBar.vertical: ScrollBar {}
                 model: [
+                    {
+                        version: "2026.12.20-beta.3",
+                        title: "Parametric search and favorites",
+                        notes: [
+                            "Browse the category tree, pin favorites and filter by values or numeric ranges.",
+                            "Filters are remembered per project and category. Change this or the text size in Settings → Plugin.",
+                            "Refresh stock and prices for selected and visible parts with a 24-hour cache.",
+                            "Inspect rows without losing checked parts and reopen the importer after closing it.",
+                            "Launch from the KiCad 10.0.9 Schematic Editor and use Add Symbol after import."
+                        ]
+                    },
                     {
                         version: "2026.12.18-beta.2",
                         title: "Help and licensing",
