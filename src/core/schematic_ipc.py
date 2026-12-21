@@ -67,28 +67,100 @@ def _stage_client(cli, root, timeout_ms):
             yield client
 
 
-def placement_point(items):
-    """Pick a staging point on the 50 mil grid, away from existing anchors and wires."""
-    occupied = []
-    for item in items:
-        start = getattr(item, "position", None)
-        if start is None:
-            start = getattr(item, "start", None)
-        if not hasattr(start, "x") or not hasattr(start, "y"):
-            continue
-        end = getattr(item, "end", start)
-        if not hasattr(end, "x") or not hasattr(end, "y"):
-            end = start
-        x1, x2 = sorted((start.x, end.x))
-        y1, y2 = sorted((start.y, end.y))
-        margin = 12_700_000
-        occupied.append((x1 - margin, x2 + margin, y1 - margin, y2 + margin))
-    for row in range(1, 7):
-        for col in range(1, 8):
-            x, y = col * 25_400_000, row * 25_400_000
-            if not any(left <= x <= right and top <= y <= bottom for left, right, top, bottom in occupied):
-                return x / 1e6, y / 1e6
-    raise ValueError("No clear placement point found. Place the imported symbol manually.")
+_GRID = 1_270_000  # 50 mil in KiCad IPC nanometres
+_PAGE_MM = {
+    "PS_A5": (210, 148), "PS_A4": (297, 210), "PS_A3": (420, 297),
+    "PS_A2": (594, 420), "PS_A1": (841, 594), "PS_A0": (1189, 841),
+    "PS_ANSI_A": (279.4, 215.9), "PS_ANSI_B": (431.8, 279.4),
+    "PS_ANSI_C": (558.8, 431.8), "PS_ANSI_D": (863.6, 558.8), "PS_ANSI_E": (1117.6, 863.6),
+    "PS_US_LETTER": (279.4, 215.9), "PS_US_LEGAL": (355.6, 215.9), "PS_US_LEDGER": (431.8, 279.4),
+}
+
+
+def _page_size(page):
+    from kipy.common_types import PageOrientation, PageSize
+
+    if page.page_size == PageSize.PS_USER:
+        return page.user_page_size.x, page.user_page_size.y
+    size = _PAGE_MM.get(PageSize.Name(page.page_size))
+    if not size:
+        raise ValueError("Unknown schematic page size. Place the imported symbol manually.")
+    w, h = (round(mm * 1e6) for mm in size)
+    return (h, w) if page.orientation == PageOrientation.PO_PORTRAIT else (w, h)
+
+
+def _pin_extents(definition):
+    dx = dy = 0
+    for pin in getattr(definition, "pins", ()):
+        point = pin.position
+        dx, dy = max(dx, abs(point.x)), max(dy, abs(point.y))
+    return dx, dy
+
+
+def _bounds(item):
+    start = getattr(item, "position", None)
+    if start is None:
+        start = getattr(item, "start", None)
+    if not hasattr(start, "x") or not hasattr(start, "y"):
+        return None
+    x, y = start.x, start.y
+    end = getattr(item, "end", None)
+    if hasattr(end, "x") and hasattr(end, "y"):
+        return min(x, end.x), min(y, end.y), max(x, end.x), max(y, end.y)
+    size = getattr(item, "size", None)
+    if hasattr(size, "x") and hasattr(size, "y"):
+        return x, y, x + size.x, y + size.y
+    dx, dy = _pin_extents(getattr(item, "definition", None))
+    if hasattr(item, "transform"):
+        from kipy.schematic_types import SchematicSymbolOrientation as Orientation
+
+        if item.transform.orientation in (Orientation.SSO_90, Orientation.SSO_270):
+            dx, dy = dy, dx
+    return x - dx, y - dy, x + dx, y + dy
+
+
+def placement_point(items, selection, page_size, definition=None):
+    """Return the closest clear 50 mil grid point in mm, without changing the view."""
+    width, height = page_size
+    cx, cy = width / 2, height / 2
+    selected = [box for item in selection if (box := _bounds(item))]
+    if selected:
+        left, top, right, bottom = zip(*selected)
+        cx, cy = (min(left) + max(right)) / 2, (min(top) + max(bottom)) / 2
+
+    dx, dy = _pin_extents(definition)
+    # Leave space for fields and the page border even on small symbols.
+    mx, my = max(10 * _GRID, dx + 4 * _GRID), max(10 * _GRID, dy + 4 * _GRID)
+    first = (mx + _GRID - 1) // _GRID
+    last = (width - mx) // _GRID
+    boxes = [box for item in items if (box := _bounds(item))]
+    best = None
+    # Check rows and columns from the target outwards. Only the closest
+    # available column on each row can improve the result.
+    columns = sorted(range(first, last + 1), key=lambda c: abs(c * _GRID - cx))
+    rows = range((my + _GRID - 1) // _GRID, (height - my) // _GRID + 1)
+    for row in sorted(rows, key=lambda r: abs(r * _GRID - cy)):
+        y = row * _GRID
+        if best and (y - cy) ** 2 > best[0]:
+            break
+        blocked = bytearray(max(0, last + 1))
+        for left, top, right, bottom in boxes:
+            if top - my <= y <= bottom + my:
+                lo = max(first, (left - mx + _GRID - 1) // _GRID)
+                hi = min(last, (right + mx) // _GRID)
+                if lo <= hi:
+                    blocked[lo:hi + 1] = b"\x01" * (hi + 1 - lo)
+        for col in columns:
+            if blocked[col]:
+                continue
+            x = col * _GRID
+            candidate = ((x - cx) ** 2 + (y - cy) ** 2, y, x)
+            if best is None or candidate < best:
+                best = candidate
+            break
+    if best is None:
+        raise ValueError("No clear placement point found. Place the imported symbol manually.")
+    return best[2] / 1e6, best[1] / 1e6
 
 
 class SchematicIpcProvider(KicadIpcProvider):
@@ -172,7 +244,7 @@ class SchematicIpcProvider(KicadIpcProvider):
             raise RuntimeError("The active project changed. Reopen the importer from the schematic.")
         return document
 
-    def _stage_symbol(self, ref, path, position):
+    def _stage_symbol(self, ref, path, position_for):
         """A new sym-lib-table row is invisible to an already open 10.99 editor.
 
         Let the matching KiCad CLI read that library into an isolated sheet.
@@ -199,7 +271,9 @@ class SchematicIpcProvider(KicadIpcProvider):
                 # Force enumeration before lookup on builds returning LLS_INVALID during loading.
                 if not any(str(item) == ref for item in temp.get_library_symbols([alias])):
                     raise RuntimeError(f"KiCad could not read {ref} from {path.name}.")
-                symbol = temp.get_schematic().place_symbol_from_library(ref, position)
+                stage = temp.get_schematic()
+                position = position_for(temp.get_library_symbol(ref, stage.document))
+                symbol = stage.place_symbol_from_library(ref, position)
                 symbol.proto.ClearField("path")
                 return symbol
 
@@ -243,18 +317,26 @@ class SchematicIpcProvider(KicadIpcProvider):
         if document.HasField("sheet_path"):
             sheet = sheet.for_sheet(SheetPath(document.sheet_path))
         loaded = self._editor_has_symbol(ref, refresh)
-        x, y = placement_point(sheet.get_items())
-        position = Vector2.from_xy_mm(x, y)
+
+        def position_for(definition):
+            size = _page_size(sheet.get_page_settings())
+            point = placement_point(sheet.get_items(), sheet.get_selection(), size, definition)
+            return Vector2.from_xy_mm(*point)
+
         if loaded:
-            fields = client.get_library_symbol(ref, document).fields
+            definition = client.get_library_symbol(ref, document)
+            fields = definition.fields
+            position = position_for(definition)
         else:
             report(f"Preparing {ref} with KiCad CLI…")
-            staged = self._stage_symbol(ref, path, position)
+            staged = self._stage_symbol(ref, path, position_for)
+            position = staged.position
             fields = staged.user_fields
         if not any(field.text.value.strip().upper() == code for field in fields):
             raise RuntimeError(f"KiCad's definition of {ref} does not match {code}. Reopen the project.")
         if self.check_project() != document:
             raise RuntimeError("The active sheet changed. Return to the intended sheet and click Place.")
+        x, y = position.x / 1e6, position.y / 1e6
         report(f"Placing {ref} on the schematic…")
         # Never retry a failed insertion. A lost response could otherwise duplicate a symbol.
         try:

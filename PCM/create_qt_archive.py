@@ -22,7 +22,7 @@ def build():
     output.parent.mkdir(exist_ok=True)
     paths = git("ls-tree", "-r", "--name-only", revision, "--", "LICENCE.md", "qt-plugin", "src/core",
                 "src/importers", "src/qt6", "src/__init__.py", "src/ui/__init__.py",
-                "src/ui/footprint_editor.py", "src/cli.py", "settings.default.json",
+                "src/ui/footprint_editor.py", "src/ui/symbol_editor.py", "src/cli.py", "settings.default.json",
                 "icons/mdi-check.png", "icons/mdi-magnify.png", "icons/mdi-chevron-down.png")
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
         for name in paths.decode().splitlines():

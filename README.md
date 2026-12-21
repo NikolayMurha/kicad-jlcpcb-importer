@@ -13,7 +13,7 @@ and territorial integrity. You can support Ukraine through [UNITED24](https://u2
 
 ## Qt 6 beta
 
-**Beta 3 adds parametric search, favorite categories and live stock and price updates.** The PySide6 and QML interface runs
+**Beta 4 fixes symbol lookup in multiline KiCad library tables.** The PySide6 and QML interface runs
 [as a KiCad IPC plugin](#use-the-qt-plugin-in-kicad-10) or
 [as a standalone window](#run-the-standalone-app). The existing
 [Classic plugin](https://github.com/NikolayMurha/kicad-jlcpcb-importer/tree/main)
@@ -26,7 +26,7 @@ uses wxPython. Classic and Qt have separate PCM packages and can run side by sid
 ### Install the beta ZIP
 
 Download the **JLCPCB-Importer-QT** ZIP from the
-[Qt beta release](https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/tag/qt6-2026.12.20-beta.3).
+[Qt beta release](https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/tag/qt6-2026.12.21-beta.4).
 Extract the included `kicad-jlcpcb-importer-QT` folder into the KiCad 10
 plugins directory for your platform.
 
@@ -94,7 +94,7 @@ to the plugin manifest or dependencies.
 
 ### Place symbols in the Schematic Editor (development checkout)
 
-For KiCad 10.99, link `qt-plugin` under `10.99/plugins` to enable both the
+For KiCad 11 RC1 or 10.99, link `qt-plugin` under `11.0/plugins` or `10.99/plugins`, respectively, to enable both the
 PCB and schematic actions. Allow KiCad to install the pinned
 `kicad-python-nightly` dependency. This feature is not in the beta ZIP above.
 
@@ -105,8 +105,11 @@ PCB and schematic actions. Allow KiCad to install the pinned
    symbol to its final position. Check connections and annotate any reference
    ending in `?` before updating the PCB.
 
-The importer picks a grid point away from existing anchors and wires on the
-active sheet. Large symbols may overlap. If the editor has not loaded a new
+To place a symbol near your work, select one or more objects in KiCad first.
+The importer finds the nearest clear 50 mil grid point to the center of the
+selection, or to the active sheet center if nothing is selected. It leaves the
+view and zoom unchanged. Clearance is estimated from anchors, pins, wires and
+sheet rectangles. Check for overlapping graphics and labels. If the editor has not loaded a new
 library yet, the importer reads the definition using a temporary headless
 KiCad instance. Reopen the project to refresh the library browser if needed.
 KiCad handles undo and saving. Batch import, the PCB Editor and standalone

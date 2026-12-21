@@ -105,31 +105,29 @@ def parse_lib_table(path: Path) -> List[Tuple[str, str, str]]:
     except Exception:
         return []
 
-    entries: List[Tuple[str, str, str]] = []
-    i = 0
-    length = len(content)
-    while i < length:
-        if content[i] == "(" and content[i + 1 : i + 5] == "lib ":
-            start = i
-            depth = 0
-            j = i
-            while j < length:
-                if content[j] == "(":
-                    depth += 1
-                elif content[j] == ")":
-                    depth -= 1
-                    if depth == 0:
-                        block = content[start : j + 1]
-                        nm = re.search(r'\(name\s+"([^"]+)"\)', block)
-                        tp = re.search(r'\(type\s+"([^"]+)"\)', block)
-                        ur = re.search(r'\(uri\s+"([^"]+)"\)', block)
-                        if nm and tp and ur:
-                            entries.append((nm.group(1), tp.group(1), ur.group(1)))
-                        i = j
-                        break
-                j += 1
-        i += 1
+    entries = []
+    for block in _library_blocks(content, "lib"):
+        nm = re.search(r'\(name\s+"([^"]+)"\)', block)
+        tp = re.search(r'\(type\s+"([^"]+)"\)', block)
+        ur = re.search(r'\(uri\s+"([^"]+)"\)', block)
+        if nm and tp and ur:
+            entries.append((nm.group(1), tp.group(1), ur.group(1)))
     return entries
+
+
+def _library_blocks(content: str, kind: str):
+    """Read direct children, ignoring parentheses in quoted KiCad strings."""
+    header = re.compile(r"\(" + re.escape(kind) + r"\s")
+    depth = 0
+    for token in re.finditer(r'"(?:[^"\\]|\\.)*"|[()]', content):
+        if token[0] == "(":
+            depth += 1
+            if depth == 2:
+                start = token.start()
+        elif token[0] == ")":
+            if depth == 2 and header.match(content, start):
+                yield content[start:token.end()]
+            depth -= 1
 
 
 def get_connected_sym_libs(
@@ -279,7 +277,7 @@ def _list_symbols_from_content(content: str) -> List[Tuple[str, str]]:
 
 
 _LCSC_PROP_RE = re.compile(
-    r'\(property\s+"(?:LCSC\s*Part(?:\s*#)?|Supplier\s*Part(?:\s*#)?|LCSC|Component\s*Code)"\s+"(C\d{4,})"\s',
+    r'\(property\s+"(?:LCSC\s*Part(?:\s*#)?|Supplier\s*Part(?:\s*#)?|LCSC|Component\s*Code)"\s+"(C\d{4,})"(?=[\s)])',
     re.IGNORECASE,
 )
 
@@ -323,36 +321,11 @@ def _list_symbols_lcsc_from_content(content: str) -> List[Tuple[str, str]]:
     """Return (symbol_name, lcsc_id) for every top-level symbol that carries
     a recognised LCSC Part property (value must match ``C\\d+``)."""
     results: List[Tuple[str, str]] = []
-    depth = 0
-    i = 0
-    length = len(content)
-    while i < length:
-        c = content[i]
-        if c == "(":
-            depth += 1
-            if depth == 2:
-                m = re.match(r'\(symbol\s+"([^"]+)"', content[i:])
-                if m:
-                    name = m.group(1)
-                    start = i
-                    bd = 0
-                    j = i
-                    while j < length:
-                        if content[j] == "(":
-                            bd += 1
-                        elif content[j] == ")":
-                            bd -= 1
-                            if bd == 0:
-                                block = content[start : j + 1]
-                                lm = _LCSC_PROP_RE.search(block)
-                                if lm:
-                                    results.append((name, lm.group(1).upper()))
-                                i = j - 1
-                                break
-                        j += 1
-        elif c == ")":
-            depth -= 1
-        i += 1
+    for block in _library_blocks(content, "symbol"):
+        name = re.match(r'\(symbol\s+"([^"]+)"', block)
+        part = _LCSC_PROP_RE.search(block)
+        if name and part:
+            results.append((name.group(1), part.group(1).upper()))
     return results
 
 
@@ -886,18 +859,9 @@ def is_imported(content: str) -> bool:
 
 def imported_symbol_blocks(content: str):
     """Keep ownership local to one top-level symbol, including older source tags."""
-    depth = 0
-    for token in re.finditer(r'"(?:[^"\\]|\\.)*"|[()]', content):
-        if token[0] == "(":
-            depth += 1
-            if depth == 2:
-                start = token.start()
-        elif token[0] == ")":
-            if depth == 2 and content.startswith("(symbol", start):
-                block = content[start:token.end()]
-                if is_imported(block) or _get_symbol_property_value(block, "JLCPCB Source Symbol"):
-                    yield block
-            depth -= 1
+    for block in _library_blocks(content, "symbol"):
+        if is_imported(block) or _get_symbol_property_value(block, "JLCPCB Source Symbol"):
+            yield block
 
 
 def _mark_symbol(block: str) -> str:

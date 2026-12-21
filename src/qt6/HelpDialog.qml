@@ -108,6 +108,15 @@ UiDialog {
                 ScrollBar.vertical: ScrollBar {}
                 model: [
                     {
+                        version: "2026.12.21-beta.4",
+                        title: "Shared library fixes",
+                        notes: [
+                            "Find imported symbols in multiline KiCad library tables.",
+                            "Read LCSC IDs even when a description contains unmatched parentheses.",
+                            "Include the symbol metadata editor in the Qt download."
+                        ]
+                    },
+                    {
                         version: "2026.12.20-beta.3",
                         title: "Parametric search and favorites",
                         notes: [

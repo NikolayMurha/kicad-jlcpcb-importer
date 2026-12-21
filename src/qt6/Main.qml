@@ -325,7 +325,7 @@ ApplicationWindow {
         }
         ToolTip.visible: hovered && (status === "failed" || backend.schematicMode)
         ToolTip.text: job?.error || backend.placementUnavailable ||
-                      "Place on the active sheet, then press M in KiCad to move the selected symbol."
+                      "Place near the selection or the sheet center. Press M in KiCad to move the symbol."
         onClicked: {
             if (win.placeMode) backend.action("Place", {code, importMissing: status !== "imported"})
             else backend.action("Import", {ids: [code]})

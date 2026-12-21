@@ -156,12 +156,33 @@ class QtPluginTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Multiple symbols"):
                 project_symbol(root, "C1002", root / "Other.kicad_sym")
 
-    def test_placement_avoids_anchors_and_wire_segments(self):
-        def point(x):
-            return SimpleNamespace(x=x * 25_400_000, y=25_400_000)
+    def test_placement_uses_sheet_center_without_selection(self):
+        self.assertEqual(placement_point([], [], (297_000_000, 210_000_000)), (148.59, 105.41))
+        self.assertEqual(placement_point([], [], (210_000_000, 297_000_000)), (105.41, 148.59))
 
-        items = [SimpleNamespace(position=point(1)), SimpleNamespace(start=point(4), end=point(2))]
-        self.assertEqual(placement_point(items), (127.0, 25.4))
+    def test_placement_nearest_to_selected_group(self):
+        def point(x):
+            return SimpleNamespace(x=x * 25_400_000, y=50_800_000)
+
+        group = [SimpleNamespace(position=point(x)) for x in (1, 2, 5)]
+        sheet = (297_000_000, 210_000_000)
+        self.assertEqual(placement_point(group, group, sheet), (76.2, 50.8))
+        wire = SimpleNamespace(start=point(5), end=point(1))
+        self.assertEqual(placement_point([*group, wire], group, sheet), (76.2, 36.83))
+        self.assertEqual(placement_point(group, group[:1], sheet), (25.4, 36.83))
+
+    def test_placement_allows_for_pins_and_sheet_rectangles(self):
+        page = (127_000_000, 127_000_000)
+        origin = SimpleNamespace(x=25_400_000, y=63_500_000)
+        large = SimpleNamespace(pins=[SimpleNamespace(position=SimpleNamespace(x=30_480_000, y=0))])
+        symbol = SimpleNamespace(position=origin, definition=large)
+        self.assertEqual(placement_point([symbol], [], page), (69.85, 63.5))
+        anchor = SimpleNamespace(position=SimpleNamespace(x=30_480_000, y=63_500_000))
+        self.assertEqual(placement_point([anchor], [], page, large), (67.31, 63.5))
+        block = SimpleNamespace(position=SimpleNamespace(x=0, y=0),
+                                size=SimpleNamespace(x=page[0], y=page[1]))
+        with self.assertRaisesRegex(ValueError, "No clear placement point"):
+            placement_point([block], [], page)
 
     def test_separate_plugin_launches_current_board(self):
         root = Path(__file__).resolve().parents[2]
