@@ -31,12 +31,7 @@ def build():
                 ".py", ".png", ".svg", ".qml", ".json", ".txt"
             } and name not in {"qt-plugin/VERSION", "LICENCE.md"}:
                 continue
-            # Ship the shared standalone launcher with KiCad 10's stable API.
-            # The qt-plugin-10 development launcher itself needs the checkout.
-            source = name
-            if name in {"qt-plugin/plugin.json", "qt-plugin/requirements.txt"}:
-                source = "qt-plugin-10/" + path.name
-            data = git("show", f"{revision}:{source}")
+            data = git("show", f"{revision}:{name}")
             target = name.removeprefix("qt-plugin/")
             archive.writestr(str(folder / target), data)
             if name == "qt-plugin/chip_48.png":

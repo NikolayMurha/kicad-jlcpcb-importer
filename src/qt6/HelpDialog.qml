@@ -108,6 +108,15 @@ UiDialog {
                 ScrollBar.vertical: ScrollBar {}
                 model: [
                     {
+                        version: "2026.12.22-beta.5",
+                        title: "Import & Place for KiCad 11",
+                        notes: [
+                            "One package for KiCad 10 and 11. KiCad 10 keeps manual symbol placement.",
+                            "In KiCad 11, select objects to place a symbol nearby. With no selection, placement starts near the sheet center.",
+                            "The new symbol is selected. Press M to move it."
+                        ]
+                    },
+                    {
                         version: "2026.12.21-beta.4",
                         title: "Shared library fixes",
                         notes: [
