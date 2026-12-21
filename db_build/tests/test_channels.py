@@ -29,7 +29,8 @@ class ChannelTests(unittest.TestCase):
         create_v2(source)
         for directory in (pages, work):
             output = directory / "parts-fts5.db"
-            PartsDatabaseBuilder(source, output, directory == work, True).build()
+            PartsDatabaseBuilder(source, output, directory == work, True,
+                                 legacy_pages=directory == pages).build()
             package_database(output, directory / "chunk_num_fts5.txt", chunk_size=1024,
                              cleanup=directory == pages, deep_validation=True,
                              compression_level=9 if directory == pages else 6)
@@ -49,6 +50,9 @@ class ChannelTests(unittest.TestCase):
         legacy = install_parts_database(self.pages)
         with closing(sqlite3.connect(legacy)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM parts").fetchone()[0], 2)
+            self.assertEqual(db.execute(
+                "SELECT [LCSC Part] FROM parts WHERE parts MATCH 'C1002'"
+            ).fetchall(), [("C1002",)])
 
         request = Mock()
         request.get.return_value.json.configure_mock(return_value=self.info)

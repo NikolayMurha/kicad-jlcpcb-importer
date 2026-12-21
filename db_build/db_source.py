@@ -117,13 +117,13 @@ class SourceDatabase:
                 connection.execute("SELECT count(*) FROM components").fetchone()[0]
             )
 
-    def iter_parts(self, batch_size: int = 100_000) -> Iterator[SourcePart]:
+    def iter_parts(self, batch_size: int = 100_000, *, group_similar: bool = False) -> Iterator[SourcePart]:
         if self.format == "source-db-v2":
-            yield from self._iter_v2(batch_size)
+            yield from self._iter_v2(batch_size, group_similar)
         else:
             yield from self._iter_v1(batch_size)
 
-    def _iter_v2(self, batch_size: int) -> Iterator[SourcePart]:
+    def _iter_v2(self, batch_size: int, group_similar: bool) -> Iterator[SourcePart]:
         where = "" if self.include_not_present else "WHERE j.present = 1"
         with closing(self._connect()) as db:
             has_date = "fetched_at" in self._columns(db, "jlc_components")
@@ -145,6 +145,13 @@ class SourceDatabase:
         with closing(self._connect()) as connection:
             cursor = connection.execute(query)
             while rows := cursor.fetchmany(batch_size):
+                if group_similar:
+                    # Put related records within DEFLATE's 32 KiB window. Sort
+                    # only this batch to avoid a multi-GB SQLite temp file.
+                    rows.sort(key=lambda r: (
+                        r["category"] or "", r["subcategory"] or "",
+                        r["manufacturer"] or r["lcsc_manufacturer"] or "", r["mfr"] or "",
+                    ))
                 for row in rows:
                     raw_type = str(row["library_type"] or "").lower()
                     yield SourcePart(

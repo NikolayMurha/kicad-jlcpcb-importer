@@ -20,8 +20,12 @@ as schema 1 after legacy format and column checks.
 ## Two download channels
 
 Generate the legacy Pages chunks before merging, using the fresh upstream
-cache and `--legacy-pages --deep-validate`. This keeps standard ZIP DEFLATE,
-uses compression level 9, and excludes archive-only records and enrichment.
+cache and `--legacy-pages --deep-validate`. The builder groups similar records
+within each batch of 100,000 source rows by category, subcategory, manufacturer
+and part number. This improves standard ZIP DEFLATE compression at level 9
+without dropping active parts or fields. The full release keeps its original
+row order. Use the LCSC ID to identify a part across builds, as SQLite row IDs
+can change.
 The complete site must fit 1,000,000,000 bytes with 1 MB reserved for tar
 overhead. An oversized build stops before publication.
 

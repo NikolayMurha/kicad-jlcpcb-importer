@@ -49,8 +49,13 @@ class PartsDatabaseBuilder:
         include_not_present: bool = False,
         deep_validation: bool = False,
         batch_size: int = 10_000,
+        *,
+        legacy_pages: bool = False,
     ):
+        if legacy_pages and include_not_present:
+            raise ValueError("Legacy Pages must exclude archived parts")
         self.source = SourceDatabase(source_path, include_not_present)
+        self.legacy_pages = legacy_pages
         self.output_path = Path(output_path)
         self.deep_validation = deep_validation
         self.batch_size = batch_size
@@ -99,7 +104,7 @@ class PartsDatabaseBuilder:
         count = 0
         next_report = 100_000
         batch = []
-        source_parts = self.source.iter_parts()
+        source_parts = self.source.iter_parts(group_similar=self.legacy_pages)
         try:
             for source_part in source_parts:
                 batch.append(normalize_part(source_part).as_tuple())

@@ -321,5 +321,26 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(manifest.read_text(encoding="utf-8"), "42")
                 self.assertFalse((root / "database-info.json").exists())
 
+    def test_pages_groups_similar_parts_without_changing_values(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "cache.sqlite3"
+            create_v2(source)
+            with closing(sqlite3.connect(source)) as db:
+                db.execute("UPDATE jlc_components SET category='Amplifiers' WHERE lcsc=1003")
+                db.commit()
+            results = []
+            for pages in (False, True):
+                path = root / f"{pages}.db"
+                PartsDatabaseBuilder(source, path, legacy_pages=pages, batch_size=1).build()
+                with closing(sqlite3.connect(path)) as db:
+                    results.append(db.execute("SELECT * FROM parts ORDER BY rowid").fetchall())
+            regular, grouped = results
+            self.assertEqual([row[0] for row in regular], ["C1002", "C1003"])
+            self.assertEqual([row[0] for row in grouped], ["C1003", "C1002"])
+            self.assertCountEqual(regular, grouped)
+            with self.assertRaisesRegex(ValueError, "archived"):
+                PartsDatabaseBuilder(source, path, include_not_present=True, legacy_pages=True)
+
     def test_packaging(self) -> None:
         self.run_in_temp(test_packaging_writes_valid_chunks_and_manifest_last)

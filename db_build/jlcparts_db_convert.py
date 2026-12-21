@@ -161,7 +161,7 @@ def fetch_source_database(destination: Path) -> None:
 @click.option(
     "--legacy-pages",
     is_flag=True,
-    help="Use maximum standard DEFLATE compression for the active-only Pages catalog.",
+    help="Group similar parts and use maximum DEFLATE compression for the active-only Pages catalog.",
 )
 @click.option(
     "--deep-validate",
@@ -198,6 +198,7 @@ def main(
             output_path,
             include_not_present=include_not_present,
             deep_validation=deep_validate,
+            legacy_pages=legacy_pages,
         )
         print(
             f"Generating {output_path.name} from {builder.source.format} "
