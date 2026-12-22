@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from .attributes import attribute_value, normalize_attributes
 from .db_records import OutputPart, SourcePart
 
 
@@ -166,15 +167,13 @@ def normalize_part(part: SourcePart) -> OutputPart:
         category=part.category,
         subcategory=part.subcategory,
         mfr=part.mfr,
-        package=part.package,
+        package=attribute_value("Package", part.package),
         joints=int(part.joints),
-        manufacturer=manufacturer,
+        manufacturer=attribute_value("Manufacturer", manufacturer),
         library_type=part.library_type,
         description=normalize_description(part),
         datasheet=part.datasheet,
         price=price,
         stock=str(part.stock),
-        # Keep the serialization contract of the original converter.  Some
-        # consumers compare or display this value as text instead of parsing it.
-        attributes=json.dumps(attributes),
+        attributes=json.dumps(normalize_attributes(attributes), ensure_ascii=False),
     )

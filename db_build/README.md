@@ -17,6 +17,57 @@ A schema-aware reader checks the manifest before downloading and validates the S
 file before replacement and at startup. Unversioned databases are treated
 as schema 1 after legacy format and column checks.
 
+## Attribute normalization
+
+Keep the upstream and rolling caches unchanged. The converter writes the
+canonical package to the searchable FTS5 column and canonical attribute names
+and values to the component JSON. It copies the original category pair,
+part number and LCSC ID. Bilingual brand names use the Latin name where present.
+The normalizer preserves test conditions and ranges and distinguishes pin
+counts, pitch, size and orientation. A technical label with untranslated Han
+text is marked `Unclassified`. The upstream database retains the original.
+The same placeholder covers invalid values such as `Plugin` in Number of Rows.
+If two names refer to the same field but give conflicting values, both fields
+remain available. The generated catalog has no alternate spelling table.
+
+The full build constructs the category and attribute index from these final
+rows before installation. Each choice in `attribute_values` has a label and
+part count. Scalar measurements also store a number and unit for range filters.
+`attribute_index` associates each choice with its part row IDs. A category's
+labels, search results and imported metadata therefore come from the same data.
+The smaller Pages build skips this index.
+
+`build_meta.attribute_normalization` identifies the rules used to create the
+rows. `parametric_schema` identifies the index structure independently.
+Use `--deep-validate` to verify counts against the index before publishing.
+
+### Review new supplier spellings
+
+Run these offline commands from the catalog checkout with a raw source database
+or an unnormalized catalog with an embedded attribute index. Pick a fresh
+directory for each run.
+
+```sh
+python3 -m db_build.review cache.sqlite3 review-run
+python3 -m db_build.review_batches review-run --size 24
+```
+
+`inventory.sqlite3` counts each field and spelling by category. The export
+omits supplier names, product names, stock and identifiers. The vocabulary
+records frequencies and up to three examples of category context. Review
+`translate.jsonl` first. Then review `variants.jsonl` for spelling variants in
+the same field. Numeric signs, SI prefixes and package codes require separate
+checks. `requests.jsonl` is optional input for a model, grouped by field. No
+command contacts an API or loads model responses into the build.
+
+After checking meaning across categories, add approved name aliases to
+`names` in `approved_labels.json`. Put value aliases under the canonical
+field name in `values`. For instance, a lens color alias has no effect on
+emitted color. Avoid global aliases for category-dependent meanings. Keep
+optical finishes, package pin counts, limits and rated values distinct.
+Add a regression test and rerun the inventory before building. Only builder
+code and reviewed rules affect the published catalog.
+
 ## Two download channels
 
 Generate the legacy Pages chunks before merging, using the fresh upstream

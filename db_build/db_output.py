@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from .db_normalize import normalize_part
 from .db_source import SourceDatabase
+from .parametric import build_index, validate_index
 from .progress import report, stage
 
 
@@ -161,12 +162,15 @@ class PartsDatabaseBuilder:
             "source_format": self.source.format,
             "output_schema": "parts-fts5-v1+attributes",
             "attribute_policy": "lcsc-if-present-else-jlc",
+            "attribute_normalization": "1",
             "source_part_count": str(part_count),
             "validation": "deep" if self.deep_validation else "fast",
         }
         connection.executemany(
             "INSERT INTO build_meta VALUES (?, ?)", build_meta.items()
         )
+        if not self.legacy_pages:
+            build_index(connection, part_count)
         with stage("Commit plugin database"):
             connection.commit()
 
@@ -204,6 +208,8 @@ class PartsDatabaseBuilder:
                 raise OutputValidationError(
                     "Generated database has an invalid sample Attributes value"
                 )
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='build_meta'").fetchone():
+                validate_index(connection, stored_count, deep)
             if deep:
                 with stage("SQLite integrity check of plugin database"):
                     integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]

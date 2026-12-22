@@ -1,0 +1,19 @@
+{
+  "names": {
+    "Illumination Color": "Emitted Color",
+    "Mounting Sytle": "Mounting Style",
+    "Wavelength - Dominant": "Dominant Wavelength",
+    "Wavelength - Peak": "Peak Wavelength"
+  },
+  "values": {
+    "Number of Rows": {
+      "双排": "2",
+      "单排": "1",
+      "三排": "3",
+      "四排": "4"
+    },
+    "Lens Color": {
+      "无色透明透镜": "Clear"
+    }
+  }
+}
