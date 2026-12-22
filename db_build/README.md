@@ -24,11 +24,28 @@ canonical package to the searchable FTS5 column and canonical attribute names
 and values to the component JSON. It copies the original category pair,
 part number and LCSC ID. Bilingual brand names use the Latin name where present.
 The normalizer preserves test conditions and ranges and distinguishes pin
-counts, pitch, size and orientation. A technical label with untranslated Han
-text is marked `Unclassified`. The upstream database retains the original.
-The same placeholder covers invalid values such as `Plugin` in Number of Rows.
+counts, pitch, size and orientation. Ambiguous or untranslated values stay
+as supplied, including contradictory switch markings and `Plugin` in
+`Number of Rows`. Partial translations of unknown package descriptions are
+discarded so these descriptions remain distinct.
 If two names refer to the same field but give conflicting values, both fields
 remain available. The generated catalog has no alternate spelling table.
+
+Version 2 of the build rules combines field aliases and field-specific values
+in `approved_labels.json` with translations in `technical_terms.json` and
+`package_terms.json`. The parsers in `attributes.py` and `labels.py` handle
+complete measurements, package designations and qualified labels. They can
+derive Package Size, Number of Pins, Pitch and Mounting Style when the package
+states them explicitly and the corresponding attribute is missing. For
+example, `SMD3528-2P` and `SMD3528-4P` retain separate package labels and
+share the size code `3528`. A size match does not imply compatible footprints.
+The size code is indexed as text to retain leading zeros.
+
+Some supplier translations have conflicting meanings. For these, the builder
+checks the individual part description before choosing a label. For example,
+it reads "Brick nogging" as vertical SMD only when the description says
+"Surface Mount,Vertical" and no conflicting mounting evidence is present.
+This decision runs outside the field/value cache.
 
 The full build constructs the category and attribute index from these final
 rows before installation. Each choice in `attribute_values` has a label and
@@ -49,16 +66,35 @@ directory for each run.
 
 ```sh
 python3 -m db_build.review cache.sqlite3 review-run
-python3 -m db_build.review_batches review-run --size 24
+python3 -m db_build.review_local review-run audit-run
+python3 -m db_build.review_batches review-run --scope all
 ```
 
-`inventory.sqlite3` counts each field and spelling by category. The export
-omits supplier names, product names, stock and identifiers. The vocabulary
-records frequencies and up to three examples of category context. Review
-`translate.jsonl` first. Then review `variants.jsonl` for spelling variants in
-the same field. Numeric signs, SI prefixes and package codes require separate
-checks. `requests.jsonl` is optional input for a model, grouped by field. No
-command contacts an API or loads model responses into the build.
+`inventory.sqlite3` counts every technical field and spelling by category.
+The export omits supplier names, product names, stock and identifiers. The
+vocabulary records frequencies and up to three example category pairs.
+The audit checks each source pair against the inventory, rejects missing or
+repeated items and verifies that a second normalization gives the same result.
+For manual review, `phrases.jsonl` groups English text fragments by field
+after normalization. It splits at commas and semicolons and skips fragments
+with digits. The complete pairs remain in `decisions.jsonl`.
+The file `spelling.jsonl` lists original text pairs differing by one letter
+and still producing different labels. It compares names with names and values
+within each canonical field. It excludes digits and short codes. Review these
+suggestions manually since a single letter can distinguish EPROM from EEPROM.
+The vocabulary audit covers context-free rules. Verify description-dependent
+decisions on the generated part rows.
+`decisions.jsonl` records every decision. `unresolved.jsonl` collects flagged
+values kept verbatim. `dictionary.json` is a snapshot of all effective changes
+for inspection. Only the rules in this directory are loaded during builds.
+
+The optional batch step writes `all.jsonl` and a coverage summary, including
+numeric values and singleton spellings. Use `--scope unresolved` for smaller
+requests from `translate.jsonl` and `variants.jsonl`. Optional
+`python3 -m db_build.review_gpt review-run offline-requests` formats all
+batches into a pilot and remaining files and estimates costs locally. It
+does not send requests or install suggestions. Neither API access nor audit
+files are required for catalog builds.
 
 After checking meaning across categories, add approved name aliases to
 `names` in `approved_labels.json`. Put value aliases under the canonical

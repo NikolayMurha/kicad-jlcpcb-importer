@@ -68,7 +68,7 @@ def create_v2(path: Path) -> None:
                     "https://example.test/C1002.pdf",
                     "1-199:0.0188,200-599:0.0162,600-:0.0091",
                     123,
-                    json.dumps({"Number of Circuits": "1", "JLC only": "yes"}),
+                    json.dumps({"Number of Circuits": "2", "JLC only": "yes"}),
                     1,
                 ),
                 (
@@ -171,9 +171,9 @@ def test_v2_build_preserves_output_contract(tmp_path: Path) -> None:
         assert rows[0][0:3] == ("C1002", "Sunlord LCSC", "Basic")
         assert rows[0][3] == "600Ω"
         assert rows[0][4] == "1-199:0.019,200-:0.016"
-        assert json.loads(rows[0][5]) == {"Circuits": "1", "LCSC only": "yes"}
+        assert json.loads(rows[0][5]) == {"Number of Circuits": "1", "LCSC only": "yes", "Package Size": "0603"}
         assert rows[1][1:3] == ("Sunlord", "Extended")
-        assert json.loads(rows[1][5]) == {"JLC only": "kept"}
+        assert json.loads(rows[1][5]) == {"JLC only": "kept", "Package Size": "0603"}
         assert connection.execute("SELECT count(*) FROM categories").fetchone()[0] == 1
         assert dict(connection.execute("SELECT key, value FROM build_meta"))[
             "source_format"
@@ -274,7 +274,7 @@ def test_packaging_writes_valid_chunks_and_manifest_last(tmp_path: Path) -> None
             '"Stock", "Manufacturer", "Description", "Price", "First Category", "Attributes" '
             'FROM parts WHERE parts MATCH ?', ("C1002",)
         ).fetchone()
-        assert row[0] == "C1002" and json.loads(row[10])["Circuits"] == "1"
+        assert row[0] == "C1002" and json.loads(row[10])["Number of Circuits"] == "1"
 
 
 class PipelineTests(unittest.TestCase):

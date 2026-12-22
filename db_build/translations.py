@@ -1,5 +1,8 @@
 """Technical tokens in supplier attributes. Match whole tokens, never substrings."""
 
+import json
+from pathlib import Path
+
 TERMS = {
     # Mounting, connectors and materials
     "双排": "2", "三排": "3", "四排": "4", "五排": "5", "六排": "6", "八排": "8",
@@ -107,3 +110,5 @@ TERMS = {
     "单极型": "Unipolar", "全极型": "Omnipolar", "欧翼型": "Gull wing", "四象限": "Four quadrant",
     "一组": "1", "两组": "2", "三组": "3", "四组": "4", "单": "Single", "单开": "Normally open",
 }
+
+TERMS.update(json.loads(Path(__file__).with_name("technical_terms.json").read_text(encoding="utf-8")))

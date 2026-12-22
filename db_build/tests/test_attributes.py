@@ -38,7 +38,7 @@ class AttributeTests(unittest.TestCase):
             "SMA (DO-214AC)": ["SMA(DO-214AC)", "DO-214AC(SMA)", "DO-214AC"],
             "0603": ["0603(1608Metric)", "1608(0603)"],
             "2835": ["SMD2835", "SMD-2835"],
-            "Unclassified": ["库中特殊说明"],
+            "库中特殊说明": ["库中特殊说明"],
         }
         for key, spellings in cases.items():
             for raw in [key, *spellings]:

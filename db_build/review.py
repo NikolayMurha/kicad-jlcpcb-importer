@@ -11,7 +11,7 @@ import sqlite3
 
 from .attributes import METADATA, _UNITS, attribute_name, attribute_value
 from .db_source import SourceDatabase
-from .labels import HAN
+from .labels import HAN, needs_review
 
 # Identifiers and supplier descriptions are not technical vocabularies.
 EXCLUDED = METADATA | {"Manufacturer", "Product Name", "LCSC Part Number", "LCSC Stock",
@@ -90,7 +90,7 @@ def export(source: Path, directory: Path):
                 out.write(line)
                 if HAN.search(raw):
                     stats["han"] += 1
-                    if HAN.search(label) or label == "Unclassified":
+                    if needs_review(row.get("field"), label):
                         stats["unresolved"] += 1
                         stats["affected"] += row["count"]
                         pending.write(line)

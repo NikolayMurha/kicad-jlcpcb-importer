@@ -36,18 +36,18 @@ class LabelTest(unittest.TestCase):
 
     def test_technical_fields(self):
         for field, raw, label in [
-                ("Mechanical Life", "1000万次", "10000000 cycles"),
+                ("Mechanical Life", "1000万次", "10,000,000 cycles"),
                 ("Switch Circuit", "单刀四掷(SP4T)", "SP4T"),
                 ("Switch Circuit", "双刀三掷", "DP3T"),
-                ("Switch Circuit", "双刀三掷(SP4T)", "Unclassified"),
+                ("Switch Circuit", "双刀三掷(SP4T)", "双刀三掷(SP4T)"),
                 ("Rail to Rail", "轨到轨", "Rail-to-Rail"),
                 ("Contact Plating", "锡铋", "Tin-Bismuth"),
                 ("Contact Plating", "Sn-Bi", "Tin-Bismuth"),
                 ("Number of Rows", "Double Row", "2"),
                 ("Number of Rows", "双排", "2"),
-                ("Number of Rows", "Plugin", "Unclassified"),
+                ("Number of Rows", "Plugin", "Plugin"),
                 ("Type", "金属箔电阻", "Metal foil resistor"),
-                ("Type", "待翻译", "Unclassified"),
+                ("Type", "待翻译", "待翻译"),
                 ("Manufacturer", "ACME/示例", "ACME"),
                 ("mpn", "ABCµXYZ", "ABCµXYZ"),
         ]:
@@ -84,6 +84,6 @@ class LabelTest(unittest.TestCase):
                 self.assertEqual(db.execute("""SELECT a.name, v.label, sum(v.part_count)
                     FROM attributes a JOIN attribute_values v ON a.id=v.attribute_id
                     WHERE a.name IN ('Lens Color','Type') GROUP BY a.name, v.label ORDER BY 1""").fetchall(),
-                    [("Lens Color", "Yellow", 3), ("Type", "Unclassified", 3)])
+                    [("Lens Color", "Yellow", 3), ("Type", "待翻译", 3)])
             with self.assertRaisesRegex(ValueError, "unnormalized"):
                 export(output, root / "second")

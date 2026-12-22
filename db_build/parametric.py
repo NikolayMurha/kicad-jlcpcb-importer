@@ -94,7 +94,7 @@ class Category:
         for name, labels in self.columns.items():
             aid = db.execute("INSERT INTO attributes VALUES(NULL, ?, ?)", (cid, name)).lastrowid
             for label, ids in labels.items():
-                numeric, unit = (None, None) if name == "Package" else scalar(label) or (None, None)
+                numeric, unit = (None, None) if name in {"Package", "Package Size"} else scalar(label) or (None, None)
                 vid = db.execute("INSERT INTO attribute_values VALUES(NULL, ?, ?, ?, ?, ?)",
                                  (aid, label, numeric, unit, len(ids))).lastrowid
                 insert.executemany("INSERT INTO attribute_index VALUES(?, ?)",

@@ -51,7 +51,7 @@ class IndexTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM category_parts").fetchone()[0], 3)
             self.assertEqual(db.execute("SELECT size FROM meta").fetchone()[0], self.output.stat().st_size)
             self.assertEqual(db.execute("SELECT value FROM build_meta WHERE key='parametric_schema'").fetchone(), ("1",))
-            self.assertEqual(db.execute("SELECT value FROM build_meta WHERE key='attribute_normalization'").fetchone(), ("1",))
+            self.assertEqual(db.execute("SELECT value FROM build_meta WHERE key='attribute_normalization'").fetchone(), ("2",))
             self.assertEqual(db.execute("""
                 SELECT Package, json_extract(Attributes,'$.Resistance'),
                     json_extract(Attributes,'$."Voltage Rated"'), json_extract(Attributes,'$."Voltage Rating"')

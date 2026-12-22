@@ -162,7 +162,7 @@ class PartsDatabaseBuilder:
             "source_format": self.source.format,
             "output_schema": "parts-fts5-v1+attributes",
             "attribute_policy": "lcsc-if-present-else-jlc",
-            "attribute_normalization": "1",
+            "attribute_normalization": "2",
             "source_part_count": str(part_count),
             "validation": "deep" if self.deep_validation else "fast",
         }

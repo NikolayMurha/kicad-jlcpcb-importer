@@ -162,12 +162,13 @@ def normalize_part(part: SourcePart) -> OutputPart:
         # Keep the original range precision for recovered quotes in the full catalog.
         if part.price_format == "ranges":
             price = part.price
+    package = attribute_value("Package", part.package)
     return OutputPart(
         lcsc=f"C{part.lcsc}",
         category=part.category,
         subcategory=part.subcategory,
         mfr=part.mfr,
-        package=attribute_value("Package", part.package),
+        package=package,
         joints=int(part.joints),
         manufacturer=attribute_value("Manufacturer", manufacturer),
         library_type=part.library_type,
@@ -175,5 +176,8 @@ def normalize_part(part: SourcePart) -> OutputPart:
         datasheet=part.datasheet,
         price=price,
         stock=str(part.stock),
-        attributes=json.dumps(normalize_attributes(attributes), ensure_ascii=False),
+        attributes=json.dumps(
+            normalize_attributes(attributes, package=package, description=part.description),
+            ensure_ascii=False,
+        ),
     )
