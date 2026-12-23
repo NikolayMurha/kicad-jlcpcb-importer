@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-23T08:50:30.291502Z",
+  "generated_at": "2026-12-23T13:05:52.291746Z",
   "parts_count": 7269768,
   "database_size": 9265741824,
   "source": "yaqwsx/jlcparts",
   "download_url": "https://github.com/NikolayMurha/kicad-jlcpcb-importer/releases/download/parts-database/parts-fts5-v1.db.zip",
-  "sha256": "2f2e3d4b915b7efb3ee55e4d54817c5651c304b34fbf8bcbd7b71b3d281e176f",
+  "sha256": "093c8ad0f421c225af8d7ac53a9113685103b69a311bb277c4cb35c9b8bdab0c",
   "archive_size": 1525214180,
   "legacy": {
     "schema_version": 1,
-    "generated_at": "2026-12-23T08:00:46.751315Z",
+    "generated_at": "2026-12-23T12:14:29.460173Z",
     "parts_count": 6511372,
     "database_size": 6744662016,
     "source": "yaqwsx/jlcparts"
